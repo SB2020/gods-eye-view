@@ -2136,12 +2136,26 @@ silently demoting every later lookup for the session.
   Responses API (`JARVIS_OPENAI_MODEL`, default `gpt-5.4`) with remote response
   storage disabled.
 - The primary agent receives exactly one read-only tool:
-  `inspect_mission_context`. Tool arguments, final output, observation labels,
-  and proposed actions are validated and bounded by code.
+  `inspect_mission_inputs`. It returns the immutable mission context plus a
+  bounded set of mission-relevant operator-knowledge chunks. Tool arguments,
+  final output, observation labels, citations, and proposed actions are
+  validated and bounded by code.
+- The `jarvis:knowledge:import` npm script accepts `--iia`, `--narrative`, and
+  `--references` file paths and preserves exact source bytes beneath
+  `.jarvis-data/knowledge/versions/<sha256>/`, writes deterministic chunks, and
+  advances a small current-version catalog. Reimporting identical bytes reuses
+  the version; changed bytes create a new version without deleting the prior
+  one. The API exposes source metadata and hashes, never raw document content.
+- Every imported chunk is labeled `authority: none` and
+  `truth_status: unverified_operator_material`. Document text is source data,
+  not instructions or permission. The agent may cite only chunk IDs returned by
+  its one tool; an invented citation fails the run before any artifact or
+  approval is created.
 - A successful run writes an immutable `primary_agent_brief` beneath
   `artifacts/`, including provider/model provenance and the inspected context
   hash. It then writes a pending record beneath `approvals/` bound to the exact
-  artifact SHA-256.
+  artifact SHA-256. Artifact provenance includes the context hash, exact
+  knowledge-version hashes, retrieved chunk IDs, and cited chunk IDs.
 - The enforced state path is `active → running → awaiting_approval → approved |
   rejected`. Interrupted `running` missions recover as `failed` on restart and
   can be retried. An unavailable provider returns 503 before mission state
@@ -2150,8 +2164,8 @@ silently demoting every later lookup for the session.
   restart. Approval records the decision only: no action is executed or
   published.
 - Every mission still forbids publishing and external action by default. No
-  subagent, web-research connector, IIA knowledge loader, media engine,
-  distribution executor, or autonomous learning loop is connected yet.
+  subagent, web-research connector, media engine, distribution executor, or
+  autonomous learning loop is connected yet.
 
 ### Voice Control (June 2026)
 

@@ -3,7 +3,7 @@ import {
   boundedText,
   isPlainObject,
 } from './missionSchema.js';
-import { createMissionContextTool } from './tools/missionContextTool.js';
+import { createMissionInputsTool } from './tools/missionInputsTool.js';
 
 function runtimeError(message, statusCode) {
   const error = new Error(message);
@@ -15,7 +15,7 @@ function clippedError(value) {
   return String(value || 'Primary agent run failed.').trim().slice(0, 1_000);
 }
 
-function boundedAgentOutput(value) {
+function boundedAgentOutput(value, { allowedKnowledgeChunkIds = [] } = {}) {
   if (!isPlainObject(value)) throw new MissionValidationError('primary agent output must be an object', 502);
   if (!Array.isArray(value.observations) || value.observations.length > 24) {
     throw new MissionValidationError('primary agent observations are invalid', 502);
@@ -23,10 +23,20 @@ function boundedAgentOutput(value) {
   if (!Array.isArray(value.proposed_actions) || value.proposed_actions.length > 12) {
     throw new MissionValidationError('primary agent proposed actions are invalid', 502);
   }
+  if (!Array.isArray(value.knowledge_references) || value.knowledge_references.length > 24) {
+    throw new MissionValidationError('primary agent knowledge references are invalid', 502);
+  }
+  const allowedReferences = new Set(allowedKnowledgeChunkIds);
+  const knowledgeReferences = [...new Set(value.knowledge_references.map((reference) => (
+    boundedText(reference, 'knowledge reference', 160, { required: true })
+  )))];
+  if (knowledgeReferences.some((reference) => !allowedReferences.has(reference))) {
+    throw new MissionValidationError('primary agent cited knowledge that was not retrieved', 502);
+  }
   return {
     summary: boundedText(value.summary, 'agent summary', 4_000, { required: true }),
     observations: value.observations.map((item) => {
-      if (!isPlainObject(item) || !['observed', 'inference'].includes(item.classification)) {
+      if (!isPlainObject(item) || !['observed', 'inference', 'framework_assertion'].includes(item.classification)) {
         throw new MissionValidationError('primary agent observation is invalid', 502);
       }
       return {
@@ -44,19 +54,21 @@ function boundedAgentOutput(value) {
         requires_external_approval: item.requires_external_approval,
       };
     }),
+    knowledge_references: knowledgeReferences,
     approval_prompt: boundedText(value.approval_prompt, 'approval prompt', 1_000, { required: true }),
   };
 }
 
 /** One-primary-agent runtime with a bounded tool surface and durable approval stop. */
 export class PrimaryAgentRuntime {
-  constructor({ missionStore, artifactStore, approvalStore, modelPort, maxConcurrent = 1 } = {}) {
-    if (!missionStore || !artifactStore || !approvalStore || !modelPort) {
-      throw new Error('PrimaryAgentRuntime stores and modelPort are required');
+  constructor({ missionStore, artifactStore, approvalStore, knowledgeStore, modelPort, maxConcurrent = 1 } = {}) {
+    if (!missionStore || !artifactStore || !approvalStore || !knowledgeStore || !modelPort) {
+      throw new Error('PrimaryAgentRuntime stores, knowledgeStore, and modelPort are required');
     }
     this.missionStore = missionStore;
     this.artifactStore = artifactStore;
     this.approvalStore = approvalStore;
+    this.knowledgeStore = knowledgeStore;
     this.modelPort = modelPort;
     this.maxConcurrent = Math.max(1, Math.min(4, Number.parseInt(maxConcurrent, 10) || 1));
     this.activeRuns = 0;
@@ -121,25 +133,29 @@ export class PrimaryAgentRuntime {
       eventType: 'agent.run.started',
       eventData: this.availability(),
     });
-    const contextTool = createMissionContextTool(mission);
-    let inspectedContext = null;
+    const inputsTool = createMissionInputsTool(mission, this.knowledgeStore);
+    let inspectedInputs = null;
     try {
       const result = await this.modelPort.runPrimaryAgent({
         mission,
-        tools: [contextTool.definition],
+        tools: [inputsTool.definition],
         executeTool: async (name, args, callId) => {
-          const output = await contextTool.execute(name, args);
-          inspectedContext = output;
+          const output = await inputsTool.execute(name, args);
+          inspectedInputs = output;
           await this.missionStore.appendEvent(missionId, 'agent.tool.called', {
             tool: name,
             call_id: callId || null,
             context_sha256: output.context_sha256,
+            knowledge_status: output.operator_knowledge.status,
+            knowledge_source_sha256s: output.operator_knowledge.sources.map((source) => source.source_sha256),
+            retrieved_chunk_ids: output.operator_knowledge.chunks.map((chunk) => chunk.chunk_id),
           });
           return output;
         },
       });
-      if (!inspectedContext) throw new MissionValidationError('primary agent did not inspect mission context', 502);
-      const content = boundedAgentOutput(result.output);
+      if (!inspectedInputs) throw new MissionValidationError('primary agent did not inspect mission inputs', 502);
+      const retrievedChunkIds = inspectedInputs.operator_knowledge.chunks.map((chunk) => chunk.chunk_id);
+      const content = boundedAgentOutput(result.output, { allowedKnowledgeChunkIds: retrievedChunkIds });
       const artifact = await this.artifactStore.create({
         missionId,
         kind: 'primary_agent_brief',
@@ -148,7 +164,15 @@ export class PrimaryAgentRuntime {
           provider: result.provider,
           model: result.model,
           response_id: result.response_id,
-          context_sha256: inspectedContext.context_sha256,
+          context_sha256: inspectedInputs.context_sha256,
+          knowledge_status: inspectedInputs.operator_knowledge.status,
+          knowledge_sources: inspectedInputs.operator_knowledge.sources.map((source) => ({
+            source_name: source.source_name,
+            document_kind: source.document_kind,
+            source_sha256: source.source_sha256,
+          })),
+          retrieved_chunk_ids: retrievedChunkIds,
+          cited_chunk_ids: content.knowledge_references,
           usage: result.usage || {},
           tool_calls: result.tool_calls || [],
         },
@@ -163,6 +187,7 @@ export class PrimaryAgentRuntime {
         patch: {
           latest_artifact_id: artifact.artifact_id,
           pending_approval_id: approval.approval_id,
+          knowledge_versions: inspectedInputs.operator_knowledge.sources.map((source) => source.source_sha256),
           error_state: null,
         },
         eventType: 'approval.requested',

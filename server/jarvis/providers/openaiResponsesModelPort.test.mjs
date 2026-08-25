@@ -17,7 +17,7 @@ test('OpenAI model port executes one bounded tool then requests a strict brief',
         output: [{
           type: 'function_call',
           call_id: 'call_context',
-          name: 'inspect_mission_context',
+          name: 'inspect_mission_inputs',
           arguments: '{}',
         }],
         usage: { input_tokens: 10, output_tokens: 4, total_tokens: 14 },
@@ -35,6 +35,7 @@ test('OpenAI model port executes one bounded tool then requests a strict brief',
             summary: 'Austin context inspected.',
             observations: [{ statement: 'Latitude is 30.2672.', classification: 'observed' }],
             proposed_actions: [],
+            knowledge_references: [],
             approval_prompt: 'Approve this exact brief?',
           }),
         }],
@@ -62,14 +63,14 @@ test('OpenAI model port executes one bounded tool then requests a strict brief',
       },
       tools: [{
         type: 'function',
-        name: 'inspect_mission_context',
+        name: 'inspect_mission_inputs',
         description: 'Read context.',
         parameters: { type: 'object', properties: {}, required: [], additionalProperties: false },
         strict: true,
       }],
       executeTool: async (name, args, callId) => {
         executed += 1;
-        assert.equal(name, 'inspect_mission_context');
+        assert.equal(name, 'inspect_mission_inputs');
         assert.deepEqual(args, {});
         assert.equal(callId, 'call_context');
         return { context: { view: { camera: { latitude: 30.2672 } } } };

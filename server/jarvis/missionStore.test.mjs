@@ -36,6 +36,12 @@ test('mission store persists a mission and event across store restart', async ()
     assert.match(created.mission.mission_id, /^mission_/);
     assert.equal(created.mission.status, 'active');
     assert.deepEqual(created.mission.forbidden_actions, ['publish', 'external_action']);
+    assert.deepEqual(created.mission.knowledge_requirements, [
+      'iia_framework',
+      'narrative_model',
+      'repository_links',
+    ]);
+    assert.deepEqual(created.mission.knowledge_versions, []);
 
     const restarted = await new MissionStore({ rootDir }).init();
     const recovered = await restarted.get(created.mission.mission_id);

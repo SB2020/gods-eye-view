@@ -51,6 +51,7 @@ export function initJarvisMissionPanel({ readViewState, fetchImpl = globalThis.f
     <label for="jarvis-objective">MISSION OBJECTIVE</label>
     <textarea id="jarvis-objective" maxlength="2000" rows="4"></textarea>
     <p class="jarvis-boundary">Captures the current globe state. No publishing or external action.</p>
+    <p class="jarvis-knowledge-status" role="status">Checking locked operator knowledge…</p>
     <button class="jarvis-create" type="button">CREATE MISSION</button>
     <p class="jarvis-status" role="status" aria-live="polite"></p>
     <section class="jarvis-agent">
@@ -68,6 +69,8 @@ export function initJarvisMissionPanel({ readViewState, fetchImpl = globalThis.f
       <ul class="jarvis-observations"></ul>
       <h4>PROPOSED ACTIONS</h4>
       <ul class="jarvis-actions"></ul>
+      <h4>SOURCE REFERENCES</h4>
+      <ul class="jarvis-source-refs"></ul>
       <p class="jarvis-approval-prompt"></p>
       <div class="jarvis-decision-row">
         <button class="jarvis-approve" type="button">APPROVE BRIEF</button>
@@ -85,6 +88,7 @@ export function initJarvisMissionPanel({ readViewState, fetchImpl = globalThis.f
   const objective = panel.querySelector('#jarvis-objective');
   const create = panel.querySelector('.jarvis-create');
   const status = panel.querySelector('.jarvis-status');
+  const knowledgeStatus = panel.querySelector('.jarvis-knowledge-status');
   const missionList = panel.querySelector('.jarvis-missions');
   const selectedMission = panel.querySelector('.jarvis-selected');
   const run = panel.querySelector('.jarvis-run');
@@ -93,6 +97,7 @@ export function initJarvisMissionPanel({ readViewState, fetchImpl = globalThis.f
   const summary = panel.querySelector('.jarvis-summary');
   const observations = panel.querySelector('.jarvis-observations');
   const actions = panel.querySelector('.jarvis-actions');
+  const sourceReferences = panel.querySelector('.jarvis-source-refs');
   const approvalPrompt = panel.querySelector('.jarvis-approval-prompt');
   const approve = panel.querySelector('.jarvis-approve');
   const reject = panel.querySelector('.jarvis-reject');
@@ -142,6 +147,16 @@ export function initJarvisMissionPanel({ readViewState, fetchImpl = globalThis.f
       const empty = document.createElement('li');
       empty.textContent = 'No actions proposed.';
       actions.append(empty);
+    }
+    sourceReferences.replaceChildren(...(content.knowledge_references || []).map((reference) => {
+      const item = document.createElement('li');
+      item.textContent = reference;
+      return item;
+    }));
+    if (!sourceReferences.children.length) {
+      const empty = document.createElement('li');
+      empty.textContent = 'No operator-knowledge chunks cited.';
+      sourceReferences.append(empty);
     }
     approvalPrompt.textContent = currentApproval?.prompt || content.approval_prompt || '';
     const approvalStatus = currentApproval?.status || 'pending';
@@ -212,11 +227,25 @@ export function initJarvisMissionPanel({ readViewState, fetchImpl = globalThis.f
     }
   };
 
+  const loadKnowledgeStatus = async () => {
+    try {
+      const payload = await fetchJson('/api/jarvis/knowledge', { cache: 'no-store' });
+      const sources = payload.sources || [];
+      knowledgeStatus.textContent = sources.length
+        ? `${sources.length} content-locked operator sources ready · unverified · no authority`
+        : 'No operator knowledge imported · context-only mode';
+      knowledgeStatus.dataset.ready = sources.length ? 'true' : 'false';
+    } catch {
+      knowledgeStatus.textContent = 'Operator knowledge status unavailable · context-only mode';
+      knowledgeStatus.dataset.ready = 'false';
+    }
+  };
+
   const setOpen = (open) => {
     panel.hidden = !open;
     launcher.setAttribute('aria-expanded', String(open));
     if (open) {
-      void loadMissions();
+      void Promise.all([loadMissions(), loadKnowledgeStatus()]);
       objective.focus();
     }
   };
@@ -252,6 +281,7 @@ export function initJarvisMissionPanel({ readViewState, fetchImpl = globalThis.f
           requested_outputs: ['context_snapshot'],
           forbidden_actions: ['publish', 'external_action'],
           approval_points: ['approve_analysis', 'approve_final_assets'],
+          knowledge_requirements: ['iia_framework', 'narrative_model', 'repository_links'],
         }),
       });
       const payload = await response.json();
@@ -274,7 +304,7 @@ export function initJarvisMissionPanel({ readViewState, fetchImpl = globalThis.f
   run.addEventListener('click', async () => {
     if (!currentMission || run.disabled) return;
     run.disabled = true;
-    setStatus(status, 'Primary agent is inspecting the durable context…', 'busy');
+    setStatus(status, 'Primary agent is inspecting durable context and locked sources…', 'busy');
     try {
       const payload = await fetchJson(`/api/jarvis/missions/${currentMission.mission_id}/run`, {
         method: 'POST',
@@ -319,7 +349,7 @@ export function initJarvisMissionPanel({ readViewState, fetchImpl = globalThis.f
   reject.addEventListener('click', () => void decide('rejected'));
 
   document.body.append(launcher, panel);
-  void loadMissions();
+  void Promise.all([loadMissions(), loadKnowledgeStatus()]);
 
   return {
     open: () => setOpen(true),

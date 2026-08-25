@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ApprovalStore } from './approvalStore.js';
 import { ArtifactStore } from './artifactStore.js';
+import { KnowledgeStore } from './knowledgeStore.js';
 import { MissionStore } from './missionStore.js';
 import { PrimaryAgentRuntime } from './primaryAgentRuntime.js';
 import { createJarvisMissionMiddleware, isLoopbackAddress } from './plugin.js';
@@ -19,17 +20,18 @@ function scriptedModelPort({ available = true } = {}) {
       ...(available ? {} : { reason: 'OPENAI_API_KEY is not set' }),
     }),
     async runPrimaryAgent({ executeTool }) {
-      const inspected = await executeTool('inspect_mission_context', {}, 'call_api_context');
+      const inspected = await executeTool('inspect_mission_inputs', {}, 'call_api_inputs');
       return {
         provider: 'scripted-api-test',
         model: 'scripted-1',
         response_id: 'response_api_1',
         usage: { total_tokens: 24 },
-        tool_calls: [{ name: 'inspect_mission_context', call_id: 'call_api_context' }],
+        tool_calls: [{ name: 'inspect_mission_inputs', call_id: 'call_api_inputs' }],
         output: {
           summary: `Captured ${inspected.context.view.camera.latitude}.`,
           observations: [{ statement: 'The camera context is durable.', classification: 'observed' }],
           proposed_actions: [],
+          knowledge_references: [],
           approval_prompt: 'Approve this API-produced brief?',
         },
       };
@@ -42,16 +44,19 @@ async function withApi(run, { modelPort = scriptedModelPort() } = {}) {
   const missionStore = await new MissionStore({ rootDir }).init();
   const artifactStore = await new ArtifactStore({ rootDir }).init();
   const approvalStore = await new ApprovalStore({ rootDir }).init();
+  const knowledgeStore = await new KnowledgeStore({ rootDir }).init();
   const runtime = await new PrimaryAgentRuntime({
     missionStore,
     artifactStore,
     approvalStore,
+    knowledgeStore,
     modelPort,
   }).init();
   const middleware = createJarvisMissionMiddleware({
     missionStore,
     artifactStore,
     approvalStore,
+    knowledgeStore,
     runtime,
   });
   const server = createServer((req, res) => middleware(req, res, () => {
@@ -70,6 +75,9 @@ async function withApi(run, { modelPort = scriptedModelPort() } = {}) {
 
 test('Jarvis API creates, runs, reviews, approves, reads, lists, and deduplicates a mission', async () => {
   await withApi(async (baseUrl) => {
+    const knowledge = await fetch(`${baseUrl}/api/jarvis/knowledge`);
+    assert.equal(knowledge.status, 200);
+    assert.deepEqual((await knowledge.json()).sources, []);
     const body = {
       objective: 'Capture the current globe view.',
       context: {

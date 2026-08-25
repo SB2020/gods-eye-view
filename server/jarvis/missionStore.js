@@ -151,6 +151,7 @@ export class MissionStore {
         'event_log_path',
         'context',
         'objective',
+        'knowledge_requirements',
       ]);
       const safePatch = Object.fromEntries(Object.entries(patch)
         .filter(([key]) => !immutable.has(key) && key !== 'status' && key !== 'updated_at'));

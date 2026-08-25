@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { ApprovalStore } from './approvalStore.js';
 import { ArtifactStore } from './artifactStore.js';
+import { KnowledgeStore } from './knowledgeStore.js';
 import { MissionStore } from './missionStore.js';
 import { PrimaryAgentRuntime } from './primaryAgentRuntime.js';
 import { OpenAIResponsesModelPort } from './providers/openaiResponsesModelPort.js';
@@ -50,6 +51,7 @@ export function createJarvisMissionMiddleware({
   missionStore,
   artifactStore,
   approvalStore,
+  knowledgeStore,
   runtime,
 }, { allowLan = false } = {}) {
   return async function jarvisMissionMiddleware(req, res, next) {
@@ -61,12 +63,21 @@ export function createJarvisMissionMiddleware({
         return sendJson(res, 403, { ok: false, error: 'Jarvis mission API is local-only' });
       }
       if (req.method === 'GET' && requestUrl.pathname === '/api/jarvis/health') {
+        const knowledgeSources = await knowledgeStore.list();
         return sendJson(res, 200, {
           ok: true,
           service: 'jarvis-mission-core',
-          schema_version: 1,
+          schema_version: 2,
           primary_agent: runtime.availability(),
+          operator_knowledge: {
+            source_count: knowledgeSources.length,
+            source_sha256s: knowledgeSources.map((source) => source.source_sha256),
+          },
         });
+      }
+      if (req.method === 'GET' && requestUrl.pathname === '/api/jarvis/knowledge') {
+        const sources = await knowledgeStore.list();
+        return sendJson(res, 200, { ok: true, sources });
       }
       if (req.method === 'GET' && requestUrl.pathname === '/api/jarvis/missions') {
         const missions = await missionStore.list({ limit: requestUrl.searchParams.get('limit') });
@@ -142,17 +153,26 @@ export function jarvisMissionPlugin({
   const missionStore = new MissionStore({ rootDir: resolvedDataDir });
   const artifactStore = new ArtifactStore({ rootDir: resolvedDataDir });
   const approvalStore = new ApprovalStore({ rootDir: resolvedDataDir });
+  const knowledgeStore = new KnowledgeStore({ rootDir: resolvedDataDir });
   const modelPort = new OpenAIResponsesModelPort({ apiKey, model, reasoningEffort, fetchImpl });
-  const runtime = new PrimaryAgentRuntime({ missionStore, artifactStore, approvalStore, modelPort });
+  const runtime = new PrimaryAgentRuntime({
+    missionStore,
+    artifactStore,
+    approvalStore,
+    knowledgeStore,
+    modelPort,
+  });
   const ready = Promise.all([
     missionStore.init(),
     artifactStore.init(),
     approvalStore.init(),
+    knowledgeStore.init(),
   ]).then(() => runtime.init());
   const middleware = createJarvisMissionMiddleware({
     missionStore,
     artifactStore,
     approvalStore,
+    knowledgeStore,
     runtime,
   }, { allowLan });
   const install = (middlewares) => {

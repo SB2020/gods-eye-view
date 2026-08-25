@@ -1,4 +1,4 @@
-const MISSION_SCHEMA_VERSION = 1;
+const MISSION_SCHEMA_VERSION = 2;
 const MAX_OBJECTIVE_CHARS = 2_000;
 const MAX_DIRECTIVE_CHARS = 8_000;
 const MAX_TITLE_CHARS = 160;
@@ -6,6 +6,11 @@ const MAX_CONTEXT_BYTES = 256 * 1024;
 const MAX_LIST_ITEMS = 32;
 const MAX_LIST_ITEM_CHARS = 160;
 const MISSION_ID_PATTERN = /^mission_[a-z0-9_-]{8,80}$/;
+const DEFAULT_KNOWLEDGE_REQUIREMENTS = Object.freeze([
+  'iia_framework',
+  'narrative_model',
+  'repository_links',
+]);
 
 export class MissionValidationError extends Error {
   constructor(message, statusCode = 400) {
@@ -97,6 +102,11 @@ export function createMissionRecord(input, {
       'forbidden_actions',
     ),
     approval_points: boundedStringList(input.approval_points, 'approval_points'),
+    knowledge_requirements: boundedStringList(
+      input.knowledge_requirements ?? DEFAULT_KNOWLEDGE_REQUIREMENTS,
+      'knowledge_requirements',
+    ),
+    knowledge_versions: [],
     created_at: timestamp,
     updated_at: timestamp,
     event_log_path: eventLogPath,

@@ -77,6 +77,21 @@ The dev server binds to **localhost** — your keys stay on your machine. Sharin
 
 **macOS shortcut:** `./scripts/dev-fresh.sh` clears the Vite cache and pulls your keys straight from the Keychain.
 
+### Local JARVIS mission core
+
+Set the server-side `OPENAI_API_KEY`, open **JARVIS**, capture a mission, and run the single primary agent. Briefs stop at a hash-bound approve/reject review; approval records a decision and does not execute or publish anything.
+
+Operator reference documents can be imported into the ignored `.jarvis-data/knowledge` store without committing their contents:
+
+```bash
+npm run jarvis:knowledge:import -- \
+  --iia /path/to/iia.txt \
+  --narrative /path/to/narrative-model.txt \
+  --references /path/to/repository-links.txt
+```
+
+The importer preserves the exact source bytes, versions them by SHA-256, and creates bounded retrieval chunks. Retrieved document text remains unverified source material with no authority: it cannot grant tools, permissions, execution, or publication rights. A primary-agent brief may cite only chunk IDs actually returned for that mission.
+
 ---
 
 ## 🕐 The First Five Minutes
