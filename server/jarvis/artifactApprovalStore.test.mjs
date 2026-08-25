@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ApprovalStore } from './approvalStore.js';
@@ -44,6 +44,25 @@ test('artifact hashes bind a single durable approval decision', async () => {
       decision: 'rejected',
       artifactSha256: artifact.sha256,
     }), /already been decided/);
+  } finally {
+    await rm(rootDir, { recursive: true, force: true });
+  }
+});
+
+test('artifact store detects content changed behind a preserved approval hash', async () => {
+  const rootDir = await mkdtemp(path.join(os.tmpdir(), 'gev-jarvis-artifact-tamper-'));
+  try {
+    const artifacts = await new ArtifactStore({ rootDir }).init();
+    const artifact = await artifacts.create({
+      missionId: 'mission_20260825200000_abcdef123456',
+      kind: 'primary_agent_brief',
+      content: { summary: 'Approved content.' },
+    });
+    const filePath = artifacts.artifactPath(artifact.artifact_id);
+    const tampered = JSON.parse(await readFile(filePath, 'utf8'));
+    tampered.content.summary = 'Changed after approval.';
+    await writeFile(filePath, `${JSON.stringify(tampered, null, 2)}\n`, 'utf8');
+    await assert.rejects(() => artifacts.get(artifact.artifact_id), /integrity check failed/);
   } finally {
     await rm(rootDir, { recursive: true, force: true });
   }

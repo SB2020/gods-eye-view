@@ -25,6 +25,17 @@ export function isArtifactId(value) {
   return ARTIFACT_ID_PATTERN.test(String(value || ''));
 }
 
+function verifyArtifactRecord(record) {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) {
+    throw new MissionValidationError('artifact record is invalid', 409);
+  }
+  const { sha256, ...artifact } = record;
+  if (!/^[a-f0-9]{64}$/.test(String(sha256 || '')) || sha256Json(artifact) !== sha256) {
+    throw new MissionValidationError('artifact integrity check failed', 409);
+  }
+  return record;
+}
+
 /** Durable, immutable artifacts produced by the primary Jarvis agent. */
 export class ArtifactStore {
   constructor({ rootDir, now = () => new Date() } = {}) {
@@ -65,7 +76,7 @@ export class ArtifactStore {
 
   async get(id) {
     try {
-      return JSON.parse(await fs.readFile(this.artifactPath(id), 'utf8'));
+      return verifyArtifactRecord(JSON.parse(await fs.readFile(this.artifactPath(id), 'utf8')));
     } catch (error) {
       if (error?.code === 'ENOENT') return null;
       throw error;
@@ -77,7 +88,9 @@ export class ArtifactStore {
     const entries = await fs.readdir(this.artifactsDir, { withFileTypes: true });
     const records = await Promise.all(entries
       .filter((entry) => entry.isFile() && entry.name.endsWith('.json'))
-      .map(async (entry) => JSON.parse(await fs.readFile(path.join(this.artifactsDir, entry.name), 'utf8'))));
+      .map(async (entry) => verifyArtifactRecord(
+        JSON.parse(await fs.readFile(path.join(this.artifactsDir, entry.name), 'utf8')),
+      )));
     return records
       .filter((record) => record.mission_id === missionId)
       .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));

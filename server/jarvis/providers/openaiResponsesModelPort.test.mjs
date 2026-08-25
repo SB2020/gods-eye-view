@@ -36,6 +36,13 @@ test('OpenAI model port executes one bounded tool then requests a strict brief',
             observations: [{ statement: 'Latitude is 30.2672.', classification: 'observed' }],
             proposed_actions: [],
             knowledge_references: [],
+            research_request: {
+              needed: true,
+              query: 'Austin current events',
+              rationale: 'Fresh reporting is needed.',
+              timespan: '48h',
+              max_sources: 6,
+            },
             approval_prompt: 'Approve this exact brief?',
           }),
         }],
@@ -85,10 +92,94 @@ test('OpenAI model port executes one bounded tool then requests a strict brief',
     assert.deepEqual(requests[0].include, ['reasoning.encrypted_content']);
     assert.equal(requests[1].tool_choice, 'none');
     assert.equal(requests[1].text.format.type, 'json_schema');
+    assert.ok(requests[1].text.format.schema.properties.research_request);
     assert.equal(requests[1].input.at(-1).type, 'function_call_output');
   } finally {
     await new Promise((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
   }
+});
+
+test('OpenAI model port runs the source-backed pass through one separate inspection tool', async () => {
+  const requests = [];
+  const outputs = [
+    {
+      id: 'resp_research_tool',
+      model: 'gpt-test',
+      output: [{
+        type: 'function_call',
+        call_id: 'call_research',
+        name: 'inspect_research_inputs',
+        arguments: '{}',
+      }],
+      usage: { input_tokens: 8, output_tokens: 2, total_tokens: 10 },
+    },
+    {
+      id: 'resp_research_brief',
+      model: 'gpt-test',
+      output: [{
+        type: 'message',
+        content: [{
+          type: 'output_text',
+          text: JSON.stringify({
+            summary: 'Indexed reporting reviewed.',
+            findings: [{
+              statement: 'One headline was indexed.',
+              classification: 'source_reported',
+              source_references: ['source_abcdef1234567890abcdef12'],
+            }],
+            proposed_actions: [],
+            knowledge_references: [],
+            source_references: ['source_abcdef1234567890abcdef12'],
+            limitations: ['Headline metadata only.'],
+            approval_prompt: 'Approve the source-backed brief?',
+          }),
+        }],
+      }],
+      usage: { input_tokens: 12, output_tokens: 6, total_tokens: 18 },
+    },
+  ];
+  const modelPort = new OpenAIResponsesModelPort({
+    apiKey: 'test-key-not-real',
+    model: 'gpt-test',
+    fetchImpl: async (_url, options) => {
+      requests.push(JSON.parse(options.body));
+      return new Response(JSON.stringify(outputs.shift()), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    },
+  });
+  const result = await modelPort.runSourceBackedAgent({
+    mission: {
+      mission_id: 'mission_20260825220000_abcdef123456',
+      objective: 'Inspect Austin reporting.',
+      operator_directive: 'Do not publish.',
+      forbidden_actions: ['publish', 'external_action'],
+      approval_points: ['approve_analysis'],
+    },
+    research: {
+      research_run_id: 'research_20260825221000_abcdef123456',
+      sha256: 'a'.repeat(64),
+    },
+    tools: [{
+      type: 'function',
+      name: 'inspect_research_inputs',
+      description: 'Read approved research.',
+      parameters: { type: 'object', properties: {}, required: [], additionalProperties: false },
+      strict: true,
+    }],
+    executeTool: async (name, args) => {
+      assert.equal(name, 'inspect_research_inputs');
+      assert.deepEqual(args, {});
+      return { approved_research: { sources: [{ source_id: 'source_abcdef1234567890abcdef12' }] } };
+    },
+  });
+  assert.equal(result.output.findings[0].classification, 'source_reported');
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].tool_choice, 'required');
+  assert.equal(requests[1].tool_choice, 'none');
+  assert.equal(requests[1].text.format.name, 'jarvis_source_backed_brief');
+  assert.ok(requests[1].text.format.schema.properties.source_references);
 });
 
 test('OpenAI model port reports missing credentials before any request', () => {

@@ -16,7 +16,12 @@ const MISSION_TRANSITIONS = Object.freeze({
   running: new Set(['awaiting_approval', 'failed', 'cancelled']),
   awaiting_approval: new Set(['approved', 'rejected', 'cancelled']),
   failed: new Set(['running', 'cancelled']),
-  approved: new Set(),
+  approved: new Set(['researching', 'cancelled']),
+  researching: new Set(['awaiting_research_approval', 'research_failed', 'cancelled']),
+  research_failed: new Set(['researching', 'cancelled']),
+  awaiting_research_approval: new Set(['research_approved', 'research_rejected', 'cancelled']),
+  research_approved: new Set(),
+  research_rejected: new Set(),
   rejected: new Set(),
   cancelled: new Set(),
 });

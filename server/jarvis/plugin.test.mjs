@@ -9,6 +9,7 @@ import { ArtifactStore } from './artifactStore.js';
 import { KnowledgeStore } from './knowledgeStore.js';
 import { MissionStore } from './missionStore.js';
 import { PrimaryAgentRuntime } from './primaryAgentRuntime.js';
+import { ResearchStore } from './researchStore.js';
 import { createJarvisMissionMiddleware, isLoopbackAddress } from './plugin.js';
 
 function scriptedModelPort({ available = true } = {}) {
@@ -32,8 +33,67 @@ function scriptedModelPort({ available = true } = {}) {
           observations: [{ statement: 'The camera context is durable.', classification: 'observed' }],
           proposed_actions: [],
           knowledge_references: [],
+          research_request: {
+            needed: true,
+            query: 'Chicago current events',
+            rationale: 'Fresh reporting is required.',
+            timespan: '48h',
+            max_sources: 4,
+          },
           approval_prompt: 'Approve this API-produced brief?',
         },
+      };
+    },
+    async runSourceBackedAgent({ executeTool }) {
+      const inspected = await executeTool('inspect_research_inputs', {}, 'call_api_research_inputs');
+      const sourceId = inspected.approved_research.sources[0].source_id;
+      return {
+        provider: 'scripted-api-test',
+        model: 'scripted-1',
+        response_id: 'response_api_research_1',
+        usage: { total_tokens: 36 },
+        tool_calls: [{ name: 'inspect_research_inputs', call_id: 'call_api_research_inputs' }],
+        output: {
+          summary: 'Source-backed API brief.',
+          findings: [{
+            statement: 'A current Chicago headline was indexed.',
+            classification: 'source_reported',
+            source_references: [sourceId],
+          }],
+          proposed_actions: [],
+          knowledge_references: [],
+          source_references: [sourceId],
+          limitations: ['Headline metadata only.'],
+          approval_prompt: 'Approve this API source-backed brief?',
+        },
+      };
+    },
+  };
+}
+
+function scriptedResearchConnector() {
+  return {
+    availability: () => ({ available: true, providers: ['scripted-news'] }),
+    async search(request) {
+      return {
+        provider: 'scripted-news',
+        retrieved_at: '2026-08-25T21:45:00.000Z',
+        request: {
+          query: request.query,
+          timespan: request.timespan,
+          max_sources: request.max_sources,
+        },
+        source_count: 1,
+        sources: [{
+          source_id: 'source_abcdef1234567890abcdef12',
+          title: 'Current Chicago API headline',
+          url: 'https://example.test/api-chicago',
+          source_domain: 'example.test',
+          evidence_scope: 'indexed_headline_and_metadata_only',
+          truth_status: 'externally_reported_unverified',
+          authority: 'none',
+        }],
+        boundary: 'Headline metadata only.',
       };
     },
   };
@@ -45,11 +105,14 @@ async function withApi(run, { modelPort = scriptedModelPort() } = {}) {
   const artifactStore = await new ArtifactStore({ rootDir }).init();
   const approvalStore = await new ApprovalStore({ rootDir }).init();
   const knowledgeStore = await new KnowledgeStore({ rootDir }).init();
+  const researchStore = await new ResearchStore({ rootDir }).init();
   const runtime = await new PrimaryAgentRuntime({
     missionStore,
     artifactStore,
     approvalStore,
     knowledgeStore,
+    researchStore,
+    researchConnector: scriptedResearchConnector(),
     modelPort,
   }).init();
   const middleware = createJarvisMissionMiddleware({
@@ -57,6 +120,7 @@ async function withApi(run, { modelPort = scriptedModelPort() } = {}) {
     artifactStore,
     approvalStore,
     knowledgeStore,
+    researchStore,
     runtime,
   });
   const server = createServer((req, res) => middleware(req, res, () => {
@@ -131,6 +195,26 @@ test('Jarvis API creates, runs, reviews, approves, reads, lists, and deduplicate
     });
     assert.equal(decision.status, 200);
     assert.equal((await decision.json()).mission.status, 'approved');
+
+    const research = await fetch(`${baseUrl}/api/jarvis/missions/${firstPayload.mission.mission_id}/research`, {
+      method: 'POST',
+    });
+    assert.equal(research.status, 201);
+    const researchPayload = await research.json();
+    assert.equal(researchPayload.mission.status, 'awaiting_research_approval');
+    assert.equal(researchPayload.artifact.kind, 'source_backed_brief');
+    assert.equal(researchPayload.research.connector_result.source_count, 1);
+
+    const researchRecord = await fetch(`${baseUrl}/api/jarvis/research/${researchPayload.research.research_run_id}`);
+    assert.equal((await researchRecord.json()).research.sha256, researchPayload.research.sha256);
+
+    const researchDecision = await fetch(`${baseUrl}/api/jarvis/approvals/${researchPayload.approval.approval_id}/decision`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'approved', note: 'API source proof accepted.' }),
+    });
+    assert.equal(researchDecision.status, 200);
+    assert.equal((await researchDecision.json()).mission.status, 'research_approved');
 
     const rerun = await fetch(`${baseUrl}/api/jarvis/missions/${firstPayload.mission.mission_id}/run`, {
       method: 'POST',

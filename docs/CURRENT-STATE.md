@@ -2156,16 +2156,42 @@ silently demoting every later lookup for the session.
   hash. It then writes a pending record beneath `approvals/` bound to the exact
   artifact SHA-256. Artifact provenance includes the context hash, exact
   knowledge-version hashes, retrieved chunk IDs, and cited chunk IDs.
-- The enforced state path is `active → running → awaiting_approval → approved |
-  rejected`. Interrupted `running` missions recover as `failed` on restart and
-  can be retried. An unavailable provider returns 503 before mission state
-  changes.
+- An approved `primary_agent_brief` may contain one bounded research request:
+  query, `24h | 48h | 7d` window, and at most eight sources. Approval alone
+  performs no network operation. `POST /api/jarvis/missions/:id/research` is the
+  separate explicit operator action that can run the request.
+- Research uses a fixed read-only provider chain: Google News RSS first, then
+  the documented GDELT DOC 2.0 ArticleList fallback. The connector accepts no
+  target URL, never follows or fetches returned article URLs, caps responses at
+  2 MiB, and enforces `JARVIS_RESEARCH_TIMEOUT_MS` per provider (default 12s).
+- A successful connector pass writes one immutable, plan-hash-addressed source
+  ledger beneath `.jarvis-data/research/`. Records include deterministic source
+  IDs, title, link, publisher metadata, publication/retrieval times, provider,
+  and `truth_status: externally_reported_unverified`. This is evidence of
+  indexed reporting, not independent factual verification or full-article
+  retrieval.
+- Artifact and research records are rehashed when read. Editing either record
+  behind its stored SHA-256 fails closed before a previously approved plan can
+  run or a stored source ledger can be synthesized.
+- The same primary agent then receives exactly one different read-only tool,
+  `inspect_research_inputs`, containing the approved source ledger, frozen
+  context, and bounded operator knowledge. Its `source_backed_brief` may cite
+  only source IDs and knowledge chunk IDs returned by that tool. Every
+  `source_reported` finding requires a retrieved source; forged citations fail
+  before the second artifact approval is created.
+- The enforced research path is `active → running → awaiting_approval →
+  approved → researching → awaiting_research_approval → research_approved |
+  research_rejected`. Initial and research failures remain separately
+  retryable. Interrupted `running` and `researching` missions recover to their
+  corresponding failed states on restart. Provider unavailability before a run
+  changes no mission state.
 - Approval and rejection are visible in the Jarvis panel and durable after a
-  restart. Approval records the decision only: no action is executed or
-  published.
+  restart. The first approval authorizes only the exact research request; the
+  second reviews only the exact source-backed brief. Neither decision executes
+  research, an external action, or publication by itself.
 - Every mission still forbids publishing and external action by default. No
-  subagent, web-research connector, media engine, distribution executor, or
-  autonomous learning loop is connected yet.
+  arbitrary-web/full-text connector, subagent, media engine, distribution
+  executor, or autonomous learning loop is connected.
 
 ### Voice Control (June 2026)
 

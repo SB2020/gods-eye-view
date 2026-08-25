@@ -4,6 +4,8 @@ import { ArtifactStore } from './artifactStore.js';
 import { KnowledgeStore } from './knowledgeStore.js';
 import { MissionStore } from './missionStore.js';
 import { PrimaryAgentRuntime } from './primaryAgentRuntime.js';
+import { ResearchStore } from './researchStore.js';
+import { NewsIndexResearchConnector } from './connectors/newsIndexResearchConnector.js';
 import { OpenAIResponsesModelPort } from './providers/openaiResponsesModelPort.js';
 
 const MAX_REQUEST_BYTES = 320 * 1024;
@@ -52,6 +54,7 @@ export function createJarvisMissionMiddleware({
   artifactStore,
   approvalStore,
   knowledgeStore,
+  researchStore,
   runtime,
 }, { allowLan = false } = {}) {
   return async function jarvisMissionMiddleware(req, res, next) {
@@ -67,8 +70,9 @@ export function createJarvisMissionMiddleware({
         return sendJson(res, 200, {
           ok: true,
           service: 'jarvis-mission-core',
-          schema_version: 2,
+          schema_version: 3,
           primary_agent: runtime.availability(),
+          research_connector: runtime.researchAvailability(),
           operator_knowledge: {
             source_count: knowledgeSources.length,
             source_sha256s: knowledgeSources.map((source) => source.source_sha256),
@@ -95,6 +99,11 @@ export function createJarvisMissionMiddleware({
         const result = await runtime.run(runMatch[1]);
         return sendJson(res, result.reused ? 200 : 201, { ok: true, ...result });
       }
+      const researchRunMatch = requestUrl.pathname.match(/^\/api\/jarvis\/missions\/(mission_[a-z0-9_-]+)\/research$/);
+      if (req.method === 'POST' && researchRunMatch) {
+        const result = await runtime.runResearch(researchRunMatch[1]);
+        return sendJson(res, result.reused ? 200 : 201, { ok: true, ...result });
+      }
       const eventMatch = requestUrl.pathname.match(/^\/api\/jarvis\/missions\/(mission_[a-z0-9_-]+)\/events$/);
       if (req.method === 'GET' && eventMatch) {
         const mission = await missionStore.get(eventMatch[1]);
@@ -108,6 +117,13 @@ export function createJarvisMissionMiddleware({
         return artifact
           ? sendJson(res, 200, { ok: true, artifact })
           : sendJson(res, 404, { ok: false, error: 'artifact not found' });
+      }
+      const researchMatch = requestUrl.pathname.match(/^\/api\/jarvis\/research\/(research_[a-z0-9_-]+)$/);
+      if (req.method === 'GET' && researchMatch) {
+        const research = await researchStore.get(researchMatch[1]);
+        return research
+          ? sendJson(res, 200, { ok: true, research })
+          : sendJson(res, 404, { ok: false, error: 'research run not found' });
       }
       const approvalMatch = requestUrl.pathname.match(/^\/api\/jarvis\/approvals\/(approval_[a-z0-9_-]+)$/);
       if (req.method === 'GET' && approvalMatch) {
@@ -147,6 +163,8 @@ export function jarvisMissionPlugin({
   apiKey = process.env.OPENAI_API_KEY || '',
   model = process.env.JARVIS_OPENAI_MODEL || 'gpt-5.4',
   reasoningEffort = process.env.JARVIS_OPENAI_REASONING_EFFORT || 'low',
+  openaiEndpoint = process.env.JARVIS_OPENAI_ENDPOINT || 'https://api.openai.com/v1/responses',
+  researchTimeoutMs = process.env.JARVIS_RESEARCH_TIMEOUT_MS || 12_000,
   fetchImpl = globalThis.fetch,
 } = {}) {
   const resolvedDataDir = path.resolve(rootDir, dataDir || '.jarvis-data');
@@ -154,12 +172,22 @@ export function jarvisMissionPlugin({
   const artifactStore = new ArtifactStore({ rootDir: resolvedDataDir });
   const approvalStore = new ApprovalStore({ rootDir: resolvedDataDir });
   const knowledgeStore = new KnowledgeStore({ rootDir: resolvedDataDir });
-  const modelPort = new OpenAIResponsesModelPort({ apiKey, model, reasoningEffort, fetchImpl });
+  const researchStore = new ResearchStore({ rootDir: resolvedDataDir });
+  const researchConnector = new NewsIndexResearchConnector({ fetchImpl, timeoutMs: researchTimeoutMs });
+  const modelPort = new OpenAIResponsesModelPort({
+    apiKey,
+    model,
+    reasoningEffort,
+    endpoint: openaiEndpoint,
+    fetchImpl,
+  });
   const runtime = new PrimaryAgentRuntime({
     missionStore,
     artifactStore,
     approvalStore,
     knowledgeStore,
+    researchStore,
+    researchConnector,
     modelPort,
   });
   const ready = Promise.all([
@@ -167,12 +195,14 @@ export function jarvisMissionPlugin({
     artifactStore.init(),
     approvalStore.init(),
     knowledgeStore.init(),
+    researchStore.init(),
   ]).then(() => runtime.init());
   const middleware = createJarvisMissionMiddleware({
     missionStore,
     artifactStore,
     approvalStore,
     knowledgeStore,
+    researchStore,
     runtime,
   }, { allowLan });
   const install = (middlewares) => {

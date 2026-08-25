@@ -58,25 +58,31 @@ export function initJarvisMissionPanel({ readViewState, fetchImpl = globalThis.f
       <h3>PRIMARY AGENT</h3>
       <p class="jarvis-selected">Select or create a mission.</p>
       <button class="jarvis-run" type="button" disabled>RUN PRIMARY AGENT</button>
+      <button class="jarvis-research" type="button" disabled>RUN APPROVED RESEARCH</button>
     </section>
     <article class="jarvis-review" hidden>
       <header>
-        <h3>REVIEW BRIEF</h3>
+        <h3 class="jarvis-review-title">REVIEW BRIEF</h3>
         <span class="jarvis-review-state"></span>
       </header>
       <p class="jarvis-summary"></p>
+      <p class="jarvis-research-request" hidden></p>
       <h4>OBSERVATIONS</h4>
       <ul class="jarvis-observations"></ul>
       <h4>PROPOSED ACTIONS</h4>
       <ul class="jarvis-actions"></ul>
       <h4>SOURCE REFERENCES</h4>
       <ul class="jarvis-source-refs"></ul>
+      <div class="jarvis-limitations-wrap" hidden>
+        <h4>LIMITATIONS</h4>
+        <ul class="jarvis-limitations"></ul>
+      </div>
       <p class="jarvis-approval-prompt"></p>
       <div class="jarvis-decision-row">
         <button class="jarvis-approve" type="button">APPROVE BRIEF</button>
         <button class="jarvis-reject" type="button">REJECT BRIEF</button>
       </div>
-      <p class="jarvis-boundary">Records the decision only. Nothing is executed or published.</p>
+      <p class="jarvis-boundary jarvis-review-boundary">Records the decision only. Nothing is executed or published.</p>
     </article>
     <section>
       <h3>RECENT MISSIONS</h3>
@@ -92,15 +98,21 @@ export function initJarvisMissionPanel({ readViewState, fetchImpl = globalThis.f
   const missionList = panel.querySelector('.jarvis-missions');
   const selectedMission = panel.querySelector('.jarvis-selected');
   const run = panel.querySelector('.jarvis-run');
+  const research = panel.querySelector('.jarvis-research');
   const review = panel.querySelector('.jarvis-review');
+  const reviewTitle = panel.querySelector('.jarvis-review-title');
   const reviewState = panel.querySelector('.jarvis-review-state');
   const summary = panel.querySelector('.jarvis-summary');
+  const researchRequest = panel.querySelector('.jarvis-research-request');
   const observations = panel.querySelector('.jarvis-observations');
   const actions = panel.querySelector('.jarvis-actions');
   const sourceReferences = panel.querySelector('.jarvis-source-refs');
+  const limitationsWrap = panel.querySelector('.jarvis-limitations-wrap');
+  const limitations = panel.querySelector('.jarvis-limitations');
   const approvalPrompt = panel.querySelector('.jarvis-approval-prompt');
   const approve = panel.querySelector('.jarvis-approve');
   const reject = panel.querySelector('.jarvis-reject');
+  const reviewBoundary = panel.querySelector('.jarvis-review-boundary');
   let currentMission = null;
   let currentArtifact = null;
   let currentApproval = null;
@@ -118,8 +130,11 @@ export function initJarvisMissionPanel({ readViewState, fetchImpl = globalThis.f
     review.hidden = !currentArtifact;
     if (!currentArtifact) return;
     const content = currentArtifact.content || {};
+    const sourceBacked = currentArtifact.kind === 'source_backed_brief';
+    reviewTitle.textContent = sourceBacked ? 'REVIEW SOURCE-BACKED BRIEF' : 'REVIEW RESEARCH PLAN';
     summary.textContent = content.summary || 'No summary supplied.';
-    observations.replaceChildren(...(content.observations || []).map((entry) => {
+    const reviewEntries = sourceBacked ? (content.findings || []) : (content.observations || []);
+    observations.replaceChildren(...reviewEntries.map((entry) => {
       const item = document.createElement('li');
       const badge = document.createElement('span');
       badge.className = 'jarvis-classification';
@@ -148,27 +163,61 @@ export function initJarvisMissionPanel({ readViewState, fetchImpl = globalThis.f
       empty.textContent = 'No actions proposed.';
       actions.append(empty);
     }
-    sourceReferences.replaceChildren(...(content.knowledge_references || []).map((reference) => {
+    const request = content.research_request;
+    researchRequest.hidden = sourceBacked || !request;
+    researchRequest.textContent = !request
+      ? ''
+      : request.needed
+        ? `APPROVED QUERY · ${request.query} · ${request.timespan} · max ${request.max_sources} sources · ${request.rationale}`
+        : 'NO EXTERNAL RESEARCH REQUESTED';
+    const sourceById = new Map((currentArtifact.provenance?.research_sources || [])
+      .map((source) => [source.source_id, source]));
+    const references = [
+      ...(content.source_references || []),
+      ...(content.knowledge_references || []),
+    ];
+    sourceReferences.replaceChildren(...references.map((reference) => {
       const item = document.createElement('li');
-      item.textContent = reference;
+      const source = sourceById.get(reference);
+      if (source?.url) {
+        const link = document.createElement('a');
+        link.href = source.url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = `${reference} · ${source.source_domain} · ${source.title}`;
+        item.append(link);
+      } else {
+        item.textContent = reference;
+      }
       return item;
     }));
     if (!sourceReferences.children.length) {
       const empty = document.createElement('li');
-      empty.textContent = 'No operator-knowledge chunks cited.';
+      empty.textContent = sourceBacked ? 'No sources or operator-knowledge chunks cited.' : 'No operator-knowledge chunks cited.';
       sourceReferences.append(empty);
     }
+    const limitationItems = content.limitations || [];
+    limitationsWrap.hidden = !sourceBacked;
+    limitations.replaceChildren(...limitationItems.map((entry) => {
+      const item = document.createElement('li');
+      item.textContent = entry;
+      return item;
+    }));
     approvalPrompt.textContent = currentApproval?.prompt || content.approval_prompt || '';
     const approvalStatus = currentApproval?.status || 'pending';
     reviewState.textContent = approvalStatus;
     approve.disabled = approvalStatus !== 'pending';
     reject.disabled = approvalStatus !== 'pending';
+    reviewBoundary.textContent = sourceBacked
+      ? 'This decision records review of the exact source-backed brief. Nothing is published or executed.'
+      : 'This decision authorizes only the exact research request. Research still requires the separate RUN APPROVED RESEARCH action.';
   };
 
   const renderMission = () => {
     if (!currentMission) {
       selectedMission.textContent = 'Select or create a mission.';
       run.disabled = true;
+      research.disabled = true;
       currentArtifact = null;
       currentApproval = null;
       renderReview();
@@ -177,6 +226,12 @@ export function initJarvisMissionPanel({ readViewState, fetchImpl = globalThis.f
     selectedMission.textContent = `${currentMission.title || currentMission.objective} · ${currentMission.status}`;
     run.disabled = !['active', 'failed'].includes(currentMission.status);
     run.textContent = currentMission.status === 'failed' ? 'RETRY PRIMARY AGENT' : 'RUN PRIMARY AGENT';
+    const researchNeeded = currentArtifact?.kind === 'primary_agent_brief'
+      && currentArtifact.content?.research_request?.needed;
+    research.disabled = !researchNeeded || !['approved', 'research_failed'].includes(currentMission.status);
+    research.textContent = currentMission.status === 'research_failed'
+      ? 'RETRY APPROVED RESEARCH'
+      : 'RUN APPROVED RESEARCH';
     renderReview();
   };
 
@@ -322,6 +377,27 @@ export function initJarvisMissionPanel({ readViewState, fetchImpl = globalThis.f
     }
   });
 
+  research.addEventListener('click', async () => {
+    if (!currentMission || research.disabled) return;
+    research.disabled = true;
+    setStatus(status, 'Collecting bounded source metadata and preparing a cited brief…', 'busy');
+    try {
+      const payload = await fetchJson(`/api/jarvis/missions/${currentMission.mission_id}/research`, {
+        method: 'POST',
+      });
+      currentMission = payload.mission;
+      currentArtifact = payload.artifact;
+      currentApproval = payload.approval;
+      renderMission();
+      setStatus(status, 'Source-backed brief ready for separate operator review.', 'success');
+      await loadMissions();
+    } catch (error) {
+      const message = error?.message || 'Approved research failed';
+      await loadMissions();
+      setStatus(status, message, 'error');
+    }
+  });
+
   const decide = async (decision) => {
     if (!currentApproval || currentApproval.status !== 'pending') return;
     approve.disabled = true;
@@ -337,7 +413,8 @@ export function initJarvisMissionPanel({ readViewState, fetchImpl = globalThis.f
       currentArtifact = payload.artifact;
       currentApproval = payload.approval;
       renderMission();
-      setStatus(status, `Brief ${decision}. No external action was taken.`, 'success');
+      const stage = currentArtifact?.kind === 'source_backed_brief' ? 'Source-backed brief' : 'Research plan';
+      setStatus(status, `${stage} ${decision}. Nothing was published or executed.`, 'success');
       await loadMissions();
     } catch (error) {
       setStatus(status, error?.message || 'Approval decision failed', 'error');

@@ -121,6 +121,7 @@
 
 .jarvis-create,
 .jarvis-run,
+.jarvis-research,
 .jarvis-approve,
 .jarvis-reject {
   width: 100%;
@@ -144,6 +145,13 @@
   background: rgba(0, 212, 255, 0.1);
 }
 
+.jarvis-research {
+  margin-top: 8px;
+  color: #fef3c7;
+  border-color: rgba(250, 204, 21, 0.42);
+  background: rgba(250, 204, 21, 0.08);
+}
+
 .jarvis-reject {
   border-color: rgba(251, 113, 133, 0.42);
   color: #fecdd3;
@@ -152,6 +160,7 @@
 
 .jarvis-create:disabled,
 .jarvis-run:disabled,
+.jarvis-research:disabled,
 .jarvis-approve:disabled,
 .jarvis-reject:disabled {
   cursor: wait;
@@ -202,10 +211,21 @@
 }
 
 .jarvis-summary,
+.jarvis-research-request,
 .jarvis-approval-prompt {
   color: rgba(232, 234, 237, 0.82);
   font-size: 12px;
   line-height: 1.5;
+}
+
+.jarvis-research-request {
+  margin-top: 10px !important;
+  padding: 9px;
+  border: 1px solid rgba(250, 204, 21, 0.2);
+  border-radius: 7px;
+  color: rgba(254, 243, 199, 0.82);
+  background: rgba(250, 204, 21, 0.05);
+  font: 9px/1.5 'JetBrains Mono', 'SF Mono', monospace;
 }
 
 .jarvis-approval-prompt {
@@ -215,7 +235,8 @@
 
 .jarvis-observations,
 .jarvis-actions,
-.jarvis-source-refs {
+.jarvis-source-refs,
+.jarvis-limitations {
   display: grid;
   gap: 7px;
   margin: 0;
@@ -225,13 +246,24 @@
 
 .jarvis-observations li,
 .jarvis-actions li,
-.jarvis-source-refs li {
+.jarvis-source-refs li,
+.jarvis-limitations li {
   display: grid;
   gap: 4px;
   color: rgba(232, 234, 237, 0.68);
   font-size: 10px;
   line-height: 1.45;
 }
+
+.jarvis-source-refs a {
+  color: rgba(185, 244, 255, 0.82);
+  text-decoration: none;
+}
+
+.jarvis-source-refs a:hover,
+.jarvis-source-refs a:focus-visible { text-decoration: underline; }
+
+.jarvis-limitations { padding-left: 14px; list-style: square; }
 
 .jarvis-source-refs li {
   overflow-wrap: anywhere;

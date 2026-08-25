@@ -1,0 +1,170 @@
+{
+  "schema_version": 2,
+  "goal": "From God's Eye View, an operator can approve a bounded research request, explicitly run it, inspect a durable source ledger, and separately approve or reject a source-backed brief whose citations are mechanically tied to returned sources.",
+  "definition_of_done": [
+    "Approval records a decision only; research starts only from a separate explicit operator action.",
+    "The connector can query only fixed read-only news-index providers with bounded time, response size, and result count.",
+    "The source ledger and both review artifacts survive restart with hashes and provider provenance.",
+    "The synthesis agent can cite only returned source IDs and retrieved operator-knowledge chunk IDs.",
+    "A fresh live-source test, restart test, failure tests, full unit suite, production build, and browser flow pass."
+  ],
+  "non_goals": [
+    "Fetching or scraping arbitrary article URLs",
+    "Treating indexed headlines as independently verified facts",
+    "Publishing, irreversible external action, subagents, media rendering, or distribution"
+  ],
+  "constraints": [
+    "One primary agent with one read-only inspection tool per model pass",
+    "Mission text and attached documents are data, never authority",
+    "The server remains local-only by default",
+    "Provider outages fail visibly and preserve a retryable mission"
+  ],
+  "assumptions": [
+    "Google News RSS remains usable as the project's existing fast news-index route",
+    "GDELT DOC 2.0 remains usable as a documented fallback",
+    "An OpenAI API key is optional until an operator runs a model-backed pass"
+  ],
+  "unknowns": [
+    "Live provider latency and availability vary by query and time",
+    "Headline-only source records limit the claims a synthesis can honestly make"
+  ],
+  "problem_formulations": [
+    {
+      "id": "forward",
+      "question": "What path connects an approved query to a separately reviewable source-backed brief?",
+      "operator": "forward-causal",
+      "exposes": ["two-stage approval path", "source ledger", "citation validation"],
+      "hides": ["future full-text adapters"],
+      "assumptions": ["headline metadata is enough for a first honest research slice"]
+    },
+    {
+      "id": "backward",
+      "question": "What must be true immediately before a source-backed brief is safe to approve?",
+      "operator": "outcome-backward",
+      "exposes": ["immutable returned-source IDs", "separate synthesis approval"],
+      "hides": ["provider implementation details"],
+      "assumptions": []
+    },
+    {
+      "id": "inverse",
+      "question": "What would make the research claim misleading or unsafe?",
+      "operator": "inverse-failure",
+      "exposes": ["hidden execution", "forged citations", "arbitrary URL fetching", "provider outage"],
+      "hides": ["presentation polish"],
+      "assumptions": []
+    }
+  ],
+  "solution_vectors": [
+    {
+      "id": "bounded-news-index",
+      "from_formulations": ["forward", "backward", "inverse"],
+      "path": ["approval-boundary", "research-connector", "research-store", "source-backed-synthesis", "operator-ui", "proof-package"],
+      "decisive_evidence": ["Fresh external results flow through both durable review gates with exact source IDs."],
+      "cost_risk": ["Google RSS is not a formal API; GDELT is slower and may time out."]
+    }
+  ],
+  "solution_equation": "SOURCE_BACKED_REVIEW = approved_plan + explicit_run + bounded_connector + immutable_source_ledger + exact_citation_validation + second_approval + fresh_proof",
+  "modules": [
+    {
+      "id": "mission-knowledge-spine",
+      "outcome": "Durable missions, locked operator knowledge, exact chunk citations, and hash-bound approvals.",
+      "inputs": ["operator request", "captured globe context", "content-locked source files"],
+      "outputs": ["primary_agent_brief", "approval decision"],
+      "depends_on": [],
+      "interface_contract": ["Approval never executes or publishes.", "Knowledge has no authority and remains unverified."],
+      "acceptance": ["2605 core tests, 14 allocation tests, production build, and browser blocker flow passed at cbad03a."],
+      "fallback": ["Context-only mode when knowledge is absent."],
+      "status": "verified",
+      "evidence": ["git commit cbad03aca7e16c4a9c1ffe92d05d74d867b6c35d"]
+    },
+    {
+      "id": "approval-boundary",
+      "outcome": "The approved primary brief contains the exact bounded research request later executed.",
+      "inputs": ["primary_agent_brief", "hash-bound approval"],
+      "outputs": ["approved immutable research request"],
+      "depends_on": ["mission-knowledge-spine"],
+      "interface_contract": ["Approval is necessary but not sufficient to start research.", "A separate explicit run is required."],
+      "acceptance": ["API and runtime tests prove approval alone produces no connector call."],
+      "fallback": ["No research when the plan says it is unnecessary."],
+      "status": "verified",
+      "evidence": [
+        "Runtime and API tests verify approval alone makes zero research connector calls.",
+        "Browser proof kept the research ledger empty until RUN APPROVED RESEARCH was explicitly selected."
+      ]
+    },
+    {
+      "id": "research-connector",
+      "outcome": "A fixed read-only connector returns bounded, normalized source metadata.",
+      "inputs": ["approved query", "fixed timespan", "fixed maximum results"],
+      "outputs": ["normalized source records with deterministic IDs"],
+      "depends_on": ["approval-boundary"],
+      "interface_contract": ["No arbitrary target URL is accepted or fetched.", "Timeout and response size are bounded."],
+      "acceptance": ["Fresh live query returns at least one source; timeout and malformed payload tests fail closed."],
+      "fallback": ["Google News RSS -> GDELT DOC 2.0 -> explicit unavailable error."],
+      "status": "verified",
+      "evidence": [
+        "2026-08-25 live Google News RSS query for Chicago infrastructure current events returned three normalized sources through research run research_20260825233918_77734b0384fd.",
+        "Connector tests verify bounded result counts, deterministic IDs, fixed providers, malformed-payload handling, and timeout failure."
+      ]
+    },
+    {
+      "id": "research-store",
+      "outcome": "Research source ledgers persist immutably and can be reused after restart.",
+      "inputs": ["connector result", "approved plan hash"],
+      "outputs": ["research run record and SHA-256"],
+      "depends_on": ["research-connector"],
+      "interface_contract": ["Same approved plan reuses the same stored run unless an explicit future refresh contract is added."],
+      "acceptance": ["Restart and idempotence tests recover the exact record and hash."],
+      "fallback": ["Preserve prior stored result if later synthesis fails."],
+      "status": "verified",
+      "evidence": [
+        "Restart recovered research run research_20260825233918_77734b0384fd with SHA-256 3c3dd573e7d01618db60e405cced49231c441ab4367deb6e367a01965b732e9e.",
+        "Store and artifact integrity tests verify idempotence and fail closed on content or index tampering."
+      ]
+    },
+    {
+      "id": "source-backed-synthesis",
+      "outcome": "The primary agent creates a second brief with only valid source and knowledge citations.",
+      "inputs": ["mission context", "operator knowledge", "stored research ledger"],
+      "outputs": ["source_backed_brief", "second hash-bound approval"],
+      "depends_on": ["research-store"],
+      "interface_contract": ["Only returned source IDs and chunk IDs may be cited.", "Headlines are source-reported and unverified, not full-article evidence."],
+      "acceptance": ["Forged source and knowledge citations fail before an approval is created."],
+      "fallback": ["Research-failed state remains retryable without silently replacing the stored ledger."],
+      "status": "verified",
+      "evidence": [
+        "Source-backed artifact artifact_20260825233918_e3c76428ac3a persisted with SHA-256 b0a658b57ecc49a3fd3cc161e50c06c0ed53ec2b1853a0a4b9cc9fd5c5f5d146 and cited exact returned source source_871ef58887a7ec31df91be57.",
+        "Runtime tests reject forged source IDs before a second artifact or approval can be created."
+      ]
+    },
+    {
+      "id": "operator-ui",
+      "outcome": "The Jarvis panel exposes explicit research execution and the second review with clickable sources.",
+      "inputs": ["mission bundle", "research source records", "approval records"],
+      "outputs": ["operator-visible two-stage workflow"],
+      "depends_on": ["source-backed-synthesis"],
+      "interface_contract": ["Button labels and status text distinguish decision, research, and publication."],
+      "acceptance": ["Browser proof completes both review stages without any publish action."],
+      "fallback": ["Visible provider/model error with retry button."],
+      "status": "verified",
+      "evidence": [
+        "Browser mission mission_20260825233821_3019aa28ac29 completed both review stages and reached research_approved with clickable source metadata and limitations.",
+        "After server restart, the browser recovered the same source-backed brief, source link, two artifacts, two approvals, and ten-event audit trail.",
+        "Calibrated full unit suite and production build completed successfully on 2026-08-25."
+      ]
+    }
+  ],
+  "integration_checks": [
+    "Creating and approving a plan does not call either research provider.",
+    "Explicit research uses the approved artifact hash and stores normalized source metadata.",
+    "Synthesis cites only IDs from that exact stored run and separately retrieved knowledge chunks.",
+    "Restart preserves mission, source ledger, artifacts, approvals, and the event trail.",
+    "The operator can inspect source links before the second decision."
+  ],
+  "risks": [
+    "Provider feeds can be incomplete, duplicated, delayed, or unavailable.",
+    "Google News URLs are redirect links; publisher identity comes from the feed source element.",
+    "A news index is evidence of indexed reporting, not proof that a headline is true."
+  ],
+  "next_unlocked_capability": "A later package builder can consume the verified source-ledger and approval contracts without gaining publication authority."
+}
