@@ -1,0 +1,183 @@
+#jarvis-launcher {
+  position: fixed;
+  right: 36px;
+  bottom: 92px;
+  z-index: 1052;
+  padding: 9px 16px;
+  border: 1px solid rgba(0, 212, 255, 0.42);
+  border-radius: 999px;
+  color: #e8eaed;
+  background: rgba(12, 12, 20, 0.88);
+  box-shadow: 0 0 24px rgba(0, 212, 255, 0.14);
+  font-family: 'JetBrains Mono', 'SF Mono', monospace;
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  cursor: pointer;
+}
+
+#jarvis-launcher:hover,
+#jarvis-launcher:focus-visible {
+  border-color: rgba(0, 212, 255, 0.9);
+  outline: none;
+}
+
+#jarvis-mission-panel {
+  position: fixed;
+  right: 36px;
+  bottom: 140px;
+  z-index: 1051;
+  width: min(380px, calc(100vw - 32px));
+  max-height: min(70vh, 680px);
+  padding: 18px;
+  overflow: auto;
+  border: 1px solid rgba(0, 212, 255, 0.3);
+  border-radius: 16px;
+  color: #e8eaed;
+  background: rgba(8, 10, 17, 0.95);
+  box-shadow: 0 22px 80px rgba(0, 0, 0, 0.62), 0 0 38px rgba(0, 212, 255, 0.08);
+  backdrop-filter: blur(18px);
+  font-family: 'Inter', sans-serif;
+}
+
+#jarvis-mission-panel[hidden] {
+  display: none;
+}
+
+#jarvis-mission-panel header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+
+#jarvis-mission-panel h2,
+#jarvis-mission-panel h3,
+#jarvis-mission-panel p {
+  margin: 0;
+}
+
+#jarvis-mission-panel h2 {
+  margin-top: 2px;
+  font-family: 'JetBrains Mono', 'SF Mono', monospace;
+  font-size: 22px;
+  letter-spacing: 0.12em;
+}
+
+#jarvis-mission-panel h3,
+#jarvis-mission-panel label,
+.jarvis-kicker {
+  font-family: 'JetBrains Mono', 'SF Mono', monospace;
+  font-size: 9px;
+  letter-spacing: 0.15em;
+  color: rgba(0, 212, 255, 0.82);
+}
+
+.jarvis-close {
+  padding: 0 4px;
+  border: 0;
+  color: rgba(232, 234, 237, 0.7);
+  background: transparent;
+  font-size: 24px;
+  cursor: pointer;
+}
+
+#jarvis-objective {
+  width: 100%;
+  margin: 8px 0 9px;
+  padding: 11px 12px;
+  resize: vertical;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 9px;
+  color: #e8eaed;
+  background: rgba(255, 255, 255, 0.045);
+  font: 13px/1.45 'Inter', sans-serif;
+}
+
+#jarvis-objective:focus {
+  border-color: rgba(0, 212, 255, 0.72);
+  outline: none;
+}
+
+.jarvis-boundary {
+  color: rgba(232, 234, 237, 0.52);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.jarvis-create {
+  width: 100%;
+  margin-top: 14px;
+  padding: 11px;
+  border: 1px solid rgba(0, 212, 255, 0.5);
+  border-radius: 9px;
+  color: #051018;
+  background: #00d4ff;
+  font-family: 'JetBrains Mono', 'SF Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  cursor: pointer;
+}
+
+.jarvis-create:disabled {
+  cursor: wait;
+  opacity: 0.55;
+}
+
+.jarvis-status {
+  min-height: 18px;
+  margin-top: 10px !important;
+  color: rgba(232, 234, 237, 0.62);
+  font: 10px/1.4 'JetBrains Mono', 'SF Mono', monospace;
+}
+
+.jarvis-status[data-tone='success'] { color: #6ee7b7; }
+.jarvis-status[data-tone='error'] { color: #fb7185; }
+.jarvis-status[data-tone='busy'] { color: #facc15; }
+
+#jarvis-mission-panel section {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.jarvis-missions {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.jarvis-missions li {
+  display: grid;
+  gap: 3px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.jarvis-missions strong {
+  overflow: hidden;
+  color: rgba(232, 234, 237, 0.9);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jarvis-missions span,
+.jarvis-empty {
+  color: rgba(232, 234, 237, 0.42);
+  font: 9px/1.35 'JetBrains Mono', 'SF Mono', monospace;
+}
+
+@media (max-width: 575px) {
+  #jarvis-launcher {
+    right: 16px;
+  }
+
+  #jarvis-mission-panel {
+    right: 16px;
+    bottom: 140px;
+  }
+}

@@ -2118,6 +2118,23 @@ silently demoting every later lookup for the session.
 - Client render cap `VITE_AIS_LIVE_MAX_ROWS` (default 12,000); type-colored ship icons (tanker/cargo/passenger/fishing/tug); screen-space label clustering caps active labels at `VITE_AIS_LIVE_LABEL_MAX_ROWS` (default 900).
 - Click-to-inspect wired into the voice context store.
 
+### Jarvis Mission Core (August 2026)
+
+- A `JARVIS` control above the voice pill opens a local mission surface. Creating
+  a mission freezes the current camera, selected subject, controls, Context and
+  Cockpit state, scene playback, tracked entities, and live layer summaries.
+- The same-origin `/api/jarvis/missions` API validates bounded JSON requests and
+  persists one inspectable mission JSON file plus an append-only JSONL event log
+  beneath `.jarvis-data/` by default. Set `JARVIS_DATA_DIR` to move that local
+  runtime state outside the checkout.
+- Jarvis API requests are loopback-only even when GEV is exposed to the LAN.
+  `JARVIS_ALLOW_LAN=1` is the explicit opt-in for remote mission access.
+- Mission creation is idempotent when the caller supplies `Idempotency-Key`.
+  Concurrent retries return one durable mission instead of duplicating work.
+- The initial milestone stores context only. Every mission forbids publishing and
+  external action by default; no model, subagent, distribution, or approval
+  executor is connected yet.
+
 ### Voice Control (June 2026)
 
 `GEV MIC` button (bottom UI) starts an OpenAI Realtime session over WebRTC:

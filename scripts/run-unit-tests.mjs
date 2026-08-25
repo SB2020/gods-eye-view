@@ -23,7 +23,6 @@ export function assertNode24AllocationRuntime(version = process.versions.node) {
 
 /** Discover repository unit tests in stable path order. */
 export function discoverUnitTestFiles(root = process.cwd()) {
-  const sourceRoot = path.join(root, 'src');
   const files = [];
   const visit = (directory) => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -34,7 +33,14 @@ export function discoverUnitTestFiles(root = process.cwd()) {
       }
     }
   };
-  visit(sourceRoot);
+  for (const testRoot of ['src', 'server']) {
+    const directory = path.join(root, testRoot);
+    try {
+      visit(directory);
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
+  }
   return files.sort();
 }
 

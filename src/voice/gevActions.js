@@ -2350,7 +2350,7 @@ function normalizeLocationId(value) {
   return null;
 }
 
-function getCurrentViewState(viewer, styleManager, dataManager, sceneDirector = null) {
+export function getCurrentViewState(viewer, styleManager, dataManager, sceneDirector = null) {
   const cartographic = Cesium.Cartographic.fromCartesian(viewer.camera.positionWC);
   return {
     ok: true,
@@ -2374,6 +2374,7 @@ function getCurrentViewState(viewer, styleManager, dataManager, sceneDirector = 
       : null,
     controls: typeof styleManager.getControlState === 'function' ? styleManager.getControlState() : null,
     scenePlayback: sceneDirector?.getPlaybackStatus?.() || null,
+    selected: selectedEntityContext(dataManager),
     tracked: collectTrackedEntities(dataManager),
     layers: dataManager.getAll().map((layer) => ({
       id: layer.id,

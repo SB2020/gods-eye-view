@@ -7,6 +7,11 @@ of current runtime behavior, see [`docs/CURRENT-STATE.md`](docs/CURRENT-STATE.md
 
 ### Added
 
+- Added a local Jarvis mission core: the God’s Eye interface can capture its
+  current camera, selected subject, controls, layers, and scene state into a
+  validated mission that persists as inspectable JSON plus an append-only event
+  log. Same-request retries are idempotent, and publishing/external actions are
+  forbidden by default.
 - Added honest aircraft identity narration: callsign, operator, registration,
   type, and route come only from selected-contact context, and missing operator,
   route, or type enrichment is named explicitly.

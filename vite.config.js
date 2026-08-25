@@ -61,6 +61,7 @@ import {
   validTerrainResult,
 } from './src/data/terrainHeightsProxy.js';
 import { VOICE_MODELS, isKnownVoiceTier, resolveVoiceModel } from './src/voice/voiceCost.js';
+import { jarvisMissionPlugin } from './server/jarvis/plugin.js';
 
 /** Resolve __dirname for ESM context. */
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -7360,6 +7361,11 @@ export default defineConfig(({ mode }) => {
       trackBackfillProxies(),
       openAiRealtimeProxy(),
       googlePlacesContextProxy(),
+      jarvisMissionPlugin({
+        rootDir: __dirname,
+        dataDir: env.JARVIS_DATA_DIR,
+        allowLan: env.JARVIS_ALLOW_LAN === '1',
+      }),
     ],
     server: {
       host: env.HOST || 'localhost',

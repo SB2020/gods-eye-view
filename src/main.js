@@ -19,6 +19,8 @@ import { LAYER_STATE_REGISTRY } from './data/layerState.js';
 import { registerDataCredits } from './data/dataCredits.js';
 import { SceneDirector } from './scenes/director.js';
 import { initGevVoiceCommands } from './voice/gevRealtime.js';
+import { getCurrentViewState } from './voice/gevActions.js';
+import { initJarvisMissionPanel } from './jarvis/missionPanel.js';
 import { MapStackController } from './mapStackController.js';
 import { initAnnotations } from './annotations/index.js';
 import { initLogoGaze } from './logoGaze.js';
@@ -69,6 +71,12 @@ function describeError(error) {
 async function init() {
   const loadingScreen = document.getElementById('loading-screen');
   const loaderStatus = loadingScreen.querySelector('.loader-status');
+  let readJarvisViewState = () => ({ readiness: 'map_initializing' });
+
+  window.__godsEyeView = window.__godsEyeView || {};
+  window.__godsEyeView.jarvis = initJarvisMissionPanel({
+    readViewState: () => readJarvisViewState(),
+  });
 
   try {
     loaderStatus.textContent = 'Configuring viewer...';
@@ -312,6 +320,7 @@ async function init() {
     syncVisibilitySuspension();
 
     window.__godsEyeView = {
+      ...window.__godsEyeView,
       viewer,
       styleManager,
       tileset,
@@ -325,6 +334,7 @@ async function init() {
       requestRender: governorRequestRender,
     };
     window.__godsEyeView.voiceCommands = initGevVoiceCommands({ viewer, styleManager, dataManager, sceneDirector, annotations });
+    readJarvisViewState = () => getCurrentViewState(viewer, styleManager, dataManager, sceneDirector);
 
   } catch (error) {
     console.error("God's Eye View initialization failed:", error);
