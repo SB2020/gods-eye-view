@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { ApprovalStore } from './approvalStore.js';
+import { ArtifactStore } from './artifactStore.js';
+
+test('artifact hashes bind a single durable approval decision', async () => {
+  const rootDir = await mkdtemp(path.join(os.tmpdir(), 'gev-jarvis-records-'));
+  const now = () => new Date('2026-08-25T20:00:00.000Z');
+  try {
+    const artifacts = await new ArtifactStore({ rootDir, now }).init();
+    const approvals = await new ApprovalStore({ rootDir, now }).init();
+    const artifact = await artifacts.create({
+      missionId: 'mission_20260825200000_abcdef123456',
+      kind: 'primary_agent_brief',
+      content: { summary: 'Fresh context inspected.' },
+      provenance: { provider: 'test', model: 'scripted' },
+    });
+    assert.match(artifact.sha256, /^[a-f0-9]{64}$/);
+    assert.deepEqual(await artifacts.get(artifact.artifact_id), artifact);
+
+    const approval = await approvals.create({
+      missionId: artifact.mission_id,
+      artifactId: artifact.artifact_id,
+      artifactSha256: artifact.sha256,
+      prompt: 'Approve this exact brief?',
+    });
+    await assert.rejects(() => approvals.decide(approval.approval_id, {
+      decision: 'approved',
+      artifactSha256: '0'.repeat(64),
+    }), /artifact changed/);
+
+    const decided = await approvals.decide(approval.approval_id, {
+      decision: 'approved',
+      note: 'Context is correctly bounded.',
+      artifactSha256: artifact.sha256,
+    });
+    assert.equal(decided.status, 'approved');
+    assert.equal(decided.artifact_sha256, artifact.sha256);
+    assert.deepEqual(await approvals.get(approval.approval_id), decided);
+    await assert.rejects(() => approvals.decide(approval.approval_id, {
+      decision: 'rejected',
+      artifactSha256: artifact.sha256,
+    }), /already been decided/);
+  } finally {
+    await rm(rootDir, { recursive: true, force: true });
+  }
+});

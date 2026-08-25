@@ -12,6 +12,10 @@ of current runtime behavior, see [`docs/CURRENT-STATE.md`](docs/CURRENT-STATE.md
   validated mission that persists as inspectable JSON plus an append-only event
   log. Same-request retries are idempotent, and publishing/external actions are
   forbidden by default.
+- Added the first single-primary-agent loop behind a provider-neutral model port.
+  The agent can inspect only the mission’s frozen context, emits a validated and
+  hashed brief, then stops at a durable operator approval or rejection record.
+  Missing model credentials fail closed without changing the mission.
 - Added honest aircraft identity narration: callsign, operator, registration,
   type, and route come only from selected-contact context, and missing operator,
   route, or type enrichment is named explicitly.

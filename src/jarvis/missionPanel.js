@@ -3,13 +3,18 @@ import { captureJarvisContext } from './contextBridge.js';
 
 const DEFAULT_OBJECTIVE = 'Investigate the current view and preserve its source-backed context.';
 
-function missionRow(mission) {
+function missionRow(mission, onSelect) {
   const item = document.createElement('li');
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'jarvis-mission-select';
   const title = document.createElement('strong');
   title.textContent = mission.title || mission.objective || mission.mission_id;
   const meta = document.createElement('span');
   meta.textContent = `${mission.status} · ${mission.mission_id}`;
-  item.append(title, meta);
+  button.append(title, meta);
+  button.addEventListener('click', () => onSelect(mission));
+  item.append(button);
   return item;
 }
 
@@ -48,6 +53,28 @@ export function initJarvisMissionPanel({ readViewState, fetchImpl = globalThis.f
     <p class="jarvis-boundary">Captures the current globe state. No publishing or external action.</p>
     <button class="jarvis-create" type="button">CREATE MISSION</button>
     <p class="jarvis-status" role="status" aria-live="polite"></p>
+    <section class="jarvis-agent">
+      <h3>PRIMARY AGENT</h3>
+      <p class="jarvis-selected">Select or create a mission.</p>
+      <button class="jarvis-run" type="button" disabled>RUN PRIMARY AGENT</button>
+    </section>
+    <article class="jarvis-review" hidden>
+      <header>
+        <h3>REVIEW BRIEF</h3>
+        <span class="jarvis-review-state"></span>
+      </header>
+      <p class="jarvis-summary"></p>
+      <h4>OBSERVATIONS</h4>
+      <ul class="jarvis-observations"></ul>
+      <h4>PROPOSED ACTIONS</h4>
+      <ul class="jarvis-actions"></ul>
+      <p class="jarvis-approval-prompt"></p>
+      <div class="jarvis-decision-row">
+        <button class="jarvis-approve" type="button">APPROVE BRIEF</button>
+        <button class="jarvis-reject" type="button">REJECT BRIEF</button>
+      </div>
+      <p class="jarvis-boundary">Records the decision only. Nothing is executed or published.</p>
+    </article>
     <section>
       <h3>RECENT MISSIONS</h3>
       <ol class="jarvis-missions"></ol>
@@ -59,11 +86,106 @@ export function initJarvisMissionPanel({ readViewState, fetchImpl = globalThis.f
   const create = panel.querySelector('.jarvis-create');
   const status = panel.querySelector('.jarvis-status');
   const missionList = panel.querySelector('.jarvis-missions');
+  const selectedMission = panel.querySelector('.jarvis-selected');
+  const run = panel.querySelector('.jarvis-run');
+  const review = panel.querySelector('.jarvis-review');
+  const reviewState = panel.querySelector('.jarvis-review-state');
+  const summary = panel.querySelector('.jarvis-summary');
+  const observations = panel.querySelector('.jarvis-observations');
+  const actions = panel.querySelector('.jarvis-actions');
+  const approvalPrompt = panel.querySelector('.jarvis-approval-prompt');
+  const approve = panel.querySelector('.jarvis-approve');
+  const reject = panel.querySelector('.jarvis-reject');
+  let currentMission = null;
+  let currentArtifact = null;
+  let currentApproval = null;
   objective.value = DEFAULT_OBJECTIVE;
   setStatus(status, 'Ready.');
 
+  const fetchJson = async (url, options) => {
+    const response = await fetchImpl(url, options);
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload?.error || `Jarvis request failed (${response.status})`);
+    return payload;
+  };
+
+  const renderReview = () => {
+    review.hidden = !currentArtifact;
+    if (!currentArtifact) return;
+    const content = currentArtifact.content || {};
+    summary.textContent = content.summary || 'No summary supplied.';
+    observations.replaceChildren(...(content.observations || []).map((entry) => {
+      const item = document.createElement('li');
+      const badge = document.createElement('span');
+      badge.className = 'jarvis-classification';
+      badge.textContent = entry.classification || 'unknown';
+      const statement = document.createElement('span');
+      statement.textContent = entry.statement || '';
+      item.append(badge, statement);
+      return item;
+    }));
+    if (!observations.children.length) {
+      const empty = document.createElement('li');
+      empty.textContent = 'No observations.';
+      observations.append(empty);
+    }
+    actions.replaceChildren(...(content.proposed_actions || []).map((entry) => {
+      const item = document.createElement('li');
+      const title = document.createElement('strong');
+      title.textContent = entry.title || 'Untitled action';
+      const rationale = document.createElement('span');
+      rationale.textContent = entry.rationale || '';
+      item.append(title, rationale);
+      return item;
+    }));
+    if (!actions.children.length) {
+      const empty = document.createElement('li');
+      empty.textContent = 'No actions proposed.';
+      actions.append(empty);
+    }
+    approvalPrompt.textContent = currentApproval?.prompt || content.approval_prompt || '';
+    const approvalStatus = currentApproval?.status || 'pending';
+    reviewState.textContent = approvalStatus;
+    approve.disabled = approvalStatus !== 'pending';
+    reject.disabled = approvalStatus !== 'pending';
+  };
+
+  const renderMission = () => {
+    if (!currentMission) {
+      selectedMission.textContent = 'Select or create a mission.';
+      run.disabled = true;
+      currentArtifact = null;
+      currentApproval = null;
+      renderReview();
+      return;
+    }
+    selectedMission.textContent = `${currentMission.title || currentMission.objective} · ${currentMission.status}`;
+    run.disabled = !['active', 'failed'].includes(currentMission.status);
+    run.textContent = currentMission.status === 'failed' ? 'RETRY PRIMARY AGENT' : 'RUN PRIMARY AGENT';
+    renderReview();
+  };
+
+  const loadMissionRecords = async (mission) => {
+    currentMission = mission;
+    currentArtifact = null;
+    currentApproval = null;
+    const [artifactPayload, approvalPayload] = await Promise.all([
+      mission.latest_artifact_id
+        ? fetchJson(`/api/jarvis/artifacts/${mission.latest_artifact_id}`).catch(() => null)
+        : null,
+      mission.pending_approval_id
+        ? fetchJson(`/api/jarvis/approvals/${mission.pending_approval_id}`).catch(() => null)
+        : null,
+    ]);
+    currentArtifact = artifactPayload?.artifact || null;
+    currentApproval = approvalPayload?.approval || null;
+    renderMission();
+  };
+
   const renderMissions = (missions) => {
-    missionList.replaceChildren(...missions.slice(0, 8).map(missionRow));
+    missionList.replaceChildren(...missions.slice(0, 8).map((mission) => (
+      missionRow(mission, (selected) => void loadMissionRecords(selected))
+    )));
     if (!missions.length) {
       const empty = document.createElement('li');
       empty.className = 'jarvis-empty';
@@ -77,9 +199,16 @@ export function initJarvisMissionPanel({ readViewState, fetchImpl = globalThis.f
       const response = await fetchImpl('/api/jarvis/missions?limit=8', { cache: 'no-store' });
       if (!response.ok) throw new Error('Mission history unavailable');
       const payload = await response.json();
-      renderMissions(payload.missions || []);
+      const missions = payload.missions || [];
+      renderMissions(missions);
+      const selected = missions.find((mission) => mission.mission_id === currentMission?.mission_id)
+        || missions[0]
+        || null;
+      if (selected) await loadMissionRecords(selected);
+      else renderMission();
     } catch {
       renderMissions([]);
+      renderMission();
     }
   };
 
@@ -129,6 +258,10 @@ export function initJarvisMissionPanel({ readViewState, fetchImpl = globalThis.f
       if (!response.ok || !payload?.mission) {
         throw new Error(payload?.error || 'Mission creation failed');
       }
+      currentMission = payload.mission;
+      currentArtifact = null;
+      currentApproval = null;
+      renderMission();
       setStatus(status, `Mission saved: ${payload.mission.mission_id}`, 'success');
       await loadMissions();
     } catch (error) {
@@ -137,6 +270,53 @@ export function initJarvisMissionPanel({ readViewState, fetchImpl = globalThis.f
       create.disabled = false;
     }
   });
+
+  run.addEventListener('click', async () => {
+    if (!currentMission || run.disabled) return;
+    run.disabled = true;
+    setStatus(status, 'Primary agent is inspecting the durable context…', 'busy');
+    try {
+      const payload = await fetchJson(`/api/jarvis/missions/${currentMission.mission_id}/run`, {
+        method: 'POST',
+      });
+      currentMission = payload.mission;
+      currentArtifact = payload.artifact;
+      currentApproval = payload.approval;
+      renderMission();
+      setStatus(status, 'Brief ready for operator review.', 'success');
+      await loadMissions();
+    } catch (error) {
+      const message = error?.message || 'Primary agent run failed';
+      await loadMissions();
+      setStatus(status, message, 'error');
+    }
+  });
+
+  const decide = async (decision) => {
+    if (!currentApproval || currentApproval.status !== 'pending') return;
+    approve.disabled = true;
+    reject.disabled = true;
+    setStatus(status, `Recording ${decision} decision…`, 'busy');
+    try {
+      const payload = await fetchJson(`/api/jarvis/approvals/${currentApproval.approval_id}/decision`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision }),
+      });
+      currentMission = payload.mission;
+      currentArtifact = payload.artifact;
+      currentApproval = payload.approval;
+      renderMission();
+      setStatus(status, `Brief ${decision}. No external action was taken.`, 'success');
+      await loadMissions();
+    } catch (error) {
+      setStatus(status, error?.message || 'Approval decision failed', 'error');
+      renderReview();
+    }
+  };
+
+  approve.addEventListener('click', () => void decide('approved'));
+  reject.addEventListener('click', () => void decide('rejected'));
 
   document.body.append(launcher, panel);
   void loadMissions();

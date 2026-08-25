@@ -11,6 +11,15 @@ import {
 const IDEMPOTENCY_KEY_MAX_CHARS = 240;
 const DEFAULT_LIST_LIMIT = 50;
 const MAX_LIST_LIMIT = 200;
+const MISSION_TRANSITIONS = Object.freeze({
+  active: new Set(['running', 'cancelled']),
+  running: new Set(['awaiting_approval', 'failed', 'cancelled']),
+  awaiting_approval: new Set(['approved', 'rejected', 'cancelled']),
+  failed: new Set(['running', 'cancelled']),
+  approved: new Set(),
+  rejected: new Set(),
+  cancelled: new Set(),
+});
 
 function missionId(now = new Date()) {
   const stamp = now.toISOString().replace(/[-:.TZ]/g, '').slice(0, 14).toLowerCase();
@@ -120,6 +129,49 @@ export class MissionStore {
       .slice(0, boundedLimit);
   }
 
+  async transition(id, nextStatus, {
+    patch = {},
+    eventType = `mission.${nextStatus}`,
+    eventData = {},
+  } = {}) {
+    return this.withCreationLock(`mission:${id}`, async () => {
+      const current = await this.get(id);
+      if (!current) return null;
+      const allowed = MISSION_TRANSITIONS[current.status];
+      if (!allowed?.has(nextStatus)) {
+        throw new MissionValidationError(
+          `mission cannot transition from ${current.status} to ${nextStatus}`,
+          409,
+        );
+      }
+      const immutable = new Set([
+        'schema_version',
+        'mission_id',
+        'created_at',
+        'event_log_path',
+        'context',
+        'objective',
+      ]);
+      const safePatch = Object.fromEntries(Object.entries(patch)
+        .filter(([key]) => !immutable.has(key) && key !== 'status' && key !== 'updated_at'));
+      const now = this.now();
+      const timestamp = now instanceof Date ? now.toISOString() : new Date(now).toISOString();
+      const updated = {
+        ...current,
+        ...safePatch,
+        status: nextStatus,
+        updated_at: timestamp,
+      };
+      await atomicWriteJson(this.missionPath(id), updated);
+      await this.appendEvent(id, eventType, {
+        from_status: current.status,
+        to_status: nextStatus,
+        ...eventData,
+      }, now);
+      return updated;
+    });
+  }
+
   async appendEvent(id, type, data = {}, at = this.now()) {
     const timestamp = at instanceof Date ? at.toISOString() : new Date(at).toISOString();
     const event = {
@@ -132,6 +184,16 @@ export class MissionStore {
     };
     await fs.appendFile(this.eventPath(id), `${JSON.stringify(event)}\n`, 'utf8');
     return event;
+  }
+
+  async readEvents(id) {
+    try {
+      const body = await fs.readFile(this.eventPath(id), 'utf8');
+      return body.split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    } catch (error) {
+      if (error?.code === 'ENOENT') return [];
+      throw error;
+    }
   }
 
   idempotencyPath(key) {

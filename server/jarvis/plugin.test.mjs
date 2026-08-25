@@ -4,13 +4,56 @@ import { createServer } from 'node:http';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { ApprovalStore } from './approvalStore.js';
+import { ArtifactStore } from './artifactStore.js';
 import { MissionStore } from './missionStore.js';
+import { PrimaryAgentRuntime } from './primaryAgentRuntime.js';
 import { createJarvisMissionMiddleware, isLoopbackAddress } from './plugin.js';
 
-async function withApi(run) {
+function scriptedModelPort({ available = true } = {}) {
+  return {
+    availability: () => ({
+      available,
+      provider: 'scripted-api-test',
+      model: 'scripted-1',
+      ...(available ? {} : { reason: 'OPENAI_API_KEY is not set' }),
+    }),
+    async runPrimaryAgent({ executeTool }) {
+      const inspected = await executeTool('inspect_mission_context', {}, 'call_api_context');
+      return {
+        provider: 'scripted-api-test',
+        model: 'scripted-1',
+        response_id: 'response_api_1',
+        usage: { total_tokens: 24 },
+        tool_calls: [{ name: 'inspect_mission_context', call_id: 'call_api_context' }],
+        output: {
+          summary: `Captured ${inspected.context.view.camera.latitude}.`,
+          observations: [{ statement: 'The camera context is durable.', classification: 'observed' }],
+          proposed_actions: [],
+          approval_prompt: 'Approve this API-produced brief?',
+        },
+      };
+    },
+  };
+}
+
+async function withApi(run, { modelPort = scriptedModelPort() } = {}) {
   const rootDir = await mkdtemp(path.join(os.tmpdir(), 'gev-jarvis-api-'));
-  const store = await new MissionStore({ rootDir }).init();
-  const middleware = createJarvisMissionMiddleware(store);
+  const missionStore = await new MissionStore({ rootDir }).init();
+  const artifactStore = await new ArtifactStore({ rootDir }).init();
+  const approvalStore = await new ApprovalStore({ rootDir }).init();
+  const runtime = await new PrimaryAgentRuntime({
+    missionStore,
+    artifactStore,
+    approvalStore,
+    modelPort,
+  }).init();
+  const middleware = createJarvisMissionMiddleware({
+    missionStore,
+    artifactStore,
+    approvalStore,
+    runtime,
+  });
   const server = createServer((req, res) => middleware(req, res, () => {
     res.statusCode = 404;
     res.end('not found');
@@ -25,7 +68,7 @@ async function withApi(run) {
   }
 }
 
-test('Jarvis mission API creates, reads, lists, and deduplicates a fresh mission', async () => {
+test('Jarvis API creates, runs, reviews, approves, reads, lists, and deduplicates a mission', async () => {
   await withApi(async (baseUrl) => {
     const body = {
       objective: 'Capture the current globe view.',
@@ -58,6 +101,34 @@ test('Jarvis mission API creates, reads, lists, and deduplicates a fresh mission
 
     const list = await fetch(`${baseUrl}/api/jarvis/missions`);
     assert.equal((await list.json()).missions.length, 1);
+
+    const run = await fetch(`${baseUrl}/api/jarvis/missions/${firstPayload.mission.mission_id}/run`, {
+      method: 'POST',
+    });
+    assert.equal(run.status, 201);
+    const runPayload = await run.json();
+    assert.equal(runPayload.mission.status, 'awaiting_approval');
+    assert.equal(runPayload.artifact.content.summary, 'Captured 41.8781.');
+    assert.equal(runPayload.approval.artifact_sha256, runPayload.artifact.sha256);
+
+    const artifact = await fetch(`${baseUrl}/api/jarvis/artifacts/${runPayload.artifact.artifact_id}`);
+    assert.equal((await artifact.json()).artifact.sha256, runPayload.artifact.sha256);
+    const events = await fetch(`${baseUrl}/api/jarvis/missions/${firstPayload.mission.mission_id}/events`);
+    assert.equal((await events.json()).events.at(-1).type, 'approval.requested');
+
+    const decision = await fetch(`${baseUrl}/api/jarvis/approvals/${runPayload.approval.approval_id}/decision`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'approved', note: 'API proof accepted.' }),
+    });
+    assert.equal(decision.status, 200);
+    assert.equal((await decision.json()).mission.status, 'approved');
+
+    const rerun = await fetch(`${baseUrl}/api/jarvis/missions/${firstPayload.mission.mission_id}/run`, {
+      method: 'POST',
+    });
+    assert.equal(rerun.status, 200);
+    assert.equal((await rerun.json()).reused, true);
   });
 });
 
@@ -75,4 +146,22 @@ test('Jarvis mission API rejects malformed input and recognizes loopback address
     assert.equal(response.status, 400);
     assert.match((await response.json()).error, /objective is required/);
   });
+});
+
+test('Jarvis run fails closed without a provider and leaves the mission active', async () => {
+  await withApi(async (baseUrl) => {
+    const create = await fetch(`${baseUrl}/api/jarvis/missions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ objective: 'Remain active.', context: { source: 'test' } }),
+    });
+    const created = await create.json();
+    const run = await fetch(`${baseUrl}/api/jarvis/missions/${created.mission.mission_id}/run`, {
+      method: 'POST',
+    });
+    assert.equal(run.status, 503);
+    assert.match((await run.json()).error, /OPENAI_API_KEY/);
+    const get = await fetch(`${baseUrl}/api/jarvis/missions/${created.mission.mission_id}`);
+    assert.equal((await get.json()).mission.status, 'active');
+  }, { modelPort: scriptedModelPort({ available: false }) });
 });

@@ -2131,9 +2131,27 @@ silently demoting every later lookup for the session.
   `JARVIS_ALLOW_LAN=1` is the explicit opt-in for remote mission access.
 - Mission creation is idempotent when the caller supplies `Idempotency-Key`.
   Concurrent retries return one durable mission instead of duplicating work.
-- The initial milestone stores context only. Every mission forbids publishing and
-  external action by default; no model, subagent, distribution, or approval
-  executor is connected yet.
+- `POST /api/jarvis/missions/:id/run` drives one primary agent through a
+  provider-neutral model port. The initial provider uses the server-side OpenAI
+  Responses API (`JARVIS_OPENAI_MODEL`, default `gpt-5.4`) with remote response
+  storage disabled.
+- The primary agent receives exactly one read-only tool:
+  `inspect_mission_context`. Tool arguments, final output, observation labels,
+  and proposed actions are validated and bounded by code.
+- A successful run writes an immutable `primary_agent_brief` beneath
+  `artifacts/`, including provider/model provenance and the inspected context
+  hash. It then writes a pending record beneath `approvals/` bound to the exact
+  artifact SHA-256.
+- The enforced state path is `active → running → awaiting_approval → approved |
+  rejected`. Interrupted `running` missions recover as `failed` on restart and
+  can be retried. An unavailable provider returns 503 before mission state
+  changes.
+- Approval and rejection are visible in the Jarvis panel and durable after a
+  restart. Approval records the decision only: no action is executed or
+  published.
+- Every mission still forbids publishing and external action by default. No
+  subagent, web-research connector, IIA knowledge loader, media engine,
+  distribution executor, or autonomous learning loop is connected yet.
 
 ### Voice Control (June 2026)
 

@@ -1,5 +1,9 @@
 import path from 'node:path';
+import { ApprovalStore } from './approvalStore.js';
+import { ArtifactStore } from './artifactStore.js';
 import { MissionStore } from './missionStore.js';
+import { PrimaryAgentRuntime } from './primaryAgentRuntime.js';
+import { OpenAIResponsesModelPort } from './providers/openaiResponsesModelPort.js';
 
 const MAX_REQUEST_BYTES = 320 * 1024;
 
@@ -42,7 +46,12 @@ async function readJsonBody(req, maxBytes = MAX_REQUEST_BYTES) {
 }
 
 /** Create the same-origin Jarvis mission API middleware. */
-export function createJarvisMissionMiddleware(store, { allowLan = false } = {}) {
+export function createJarvisMissionMiddleware({
+  missionStore,
+  artifactStore,
+  approvalStore,
+  runtime,
+}, { allowLan = false } = {}) {
   return async function jarvisMissionMiddleware(req, res, next) {
     const requestUrl = new URL(req.url || '/', 'http://localhost');
     if (!requestUrl.pathname.startsWith('/api/jarvis/')) return next();
@@ -52,22 +61,59 @@ export function createJarvisMissionMiddleware(store, { allowLan = false } = {}) 
         return sendJson(res, 403, { ok: false, error: 'Jarvis mission API is local-only' });
       }
       if (req.method === 'GET' && requestUrl.pathname === '/api/jarvis/health') {
-        return sendJson(res, 200, { ok: true, service: 'jarvis-mission-core', schema_version: 1 });
+        return sendJson(res, 200, {
+          ok: true,
+          service: 'jarvis-mission-core',
+          schema_version: 1,
+          primary_agent: runtime.availability(),
+        });
       }
       if (req.method === 'GET' && requestUrl.pathname === '/api/jarvis/missions') {
-        const missions = await store.list({ limit: requestUrl.searchParams.get('limit') });
+        const missions = await missionStore.list({ limit: requestUrl.searchParams.get('limit') });
         return sendJson(res, 200, { ok: true, missions });
       }
       if (req.method === 'POST' && requestUrl.pathname === '/api/jarvis/missions') {
         const body = await readJsonBody(req);
-        const result = await store.create(body, {
+        const result = await missionStore.create(body, {
           idempotencyKey: req.headers['idempotency-key'] || body.idempotency_key || '',
         });
         return sendJson(res, result.reused ? 200 : 201, { ok: true, ...result });
       }
-      const match = requestUrl.pathname.match(/^\/api\/jarvis\/missions\/(mission_[a-z0-9_-]+)$/);
-      if (req.method === 'GET' && match) {
-        const mission = await store.get(match[1]);
+      const runMatch = requestUrl.pathname.match(/^\/api\/jarvis\/missions\/(mission_[a-z0-9_-]+)\/run$/);
+      if (req.method === 'POST' && runMatch) {
+        const result = await runtime.run(runMatch[1]);
+        return sendJson(res, result.reused ? 200 : 201, { ok: true, ...result });
+      }
+      const eventMatch = requestUrl.pathname.match(/^\/api\/jarvis\/missions\/(mission_[a-z0-9_-]+)\/events$/);
+      if (req.method === 'GET' && eventMatch) {
+        const mission = await missionStore.get(eventMatch[1]);
+        if (!mission) return sendJson(res, 404, { ok: false, error: 'mission not found' });
+        const events = await missionStore.readEvents(eventMatch[1]);
+        return sendJson(res, 200, { ok: true, events });
+      }
+      const artifactMatch = requestUrl.pathname.match(/^\/api\/jarvis\/artifacts\/(artifact_[a-z0-9_-]+)$/);
+      if (req.method === 'GET' && artifactMatch) {
+        const artifact = await artifactStore.get(artifactMatch[1]);
+        return artifact
+          ? sendJson(res, 200, { ok: true, artifact })
+          : sendJson(res, 404, { ok: false, error: 'artifact not found' });
+      }
+      const approvalMatch = requestUrl.pathname.match(/^\/api\/jarvis\/approvals\/(approval_[a-z0-9_-]+)$/);
+      if (req.method === 'GET' && approvalMatch) {
+        const approval = await approvalStore.get(approvalMatch[1]);
+        return approval
+          ? sendJson(res, 200, { ok: true, approval })
+          : sendJson(res, 404, { ok: false, error: 'approval not found' });
+      }
+      const decisionMatch = requestUrl.pathname.match(/^\/api\/jarvis\/approvals\/(approval_[a-z0-9_-]+)\/decision$/);
+      if (req.method === 'POST' && decisionMatch) {
+        const body = await readJsonBody(req);
+        const result = await runtime.decide(decisionMatch[1], body);
+        return sendJson(res, 200, { ok: true, ...result });
+      }
+      const missionMatch = requestUrl.pathname.match(/^\/api\/jarvis\/missions\/(mission_[a-z0-9_-]+)$/);
+      if (req.method === 'GET' && missionMatch) {
+        const mission = await missionStore.get(missionMatch[1]);
         return mission
           ? sendJson(res, 200, { ok: true, mission })
           : sendJson(res, 404, { ok: false, error: 'mission not found' });
@@ -87,11 +133,28 @@ export function jarvisMissionPlugin({
   rootDir = process.cwd(),
   dataDir = '',
   allowLan = false,
+  apiKey = process.env.OPENAI_API_KEY || '',
+  model = process.env.JARVIS_OPENAI_MODEL || 'gpt-5.4',
+  reasoningEffort = process.env.JARVIS_OPENAI_REASONING_EFFORT || 'low',
+  fetchImpl = globalThis.fetch,
 } = {}) {
   const resolvedDataDir = path.resolve(rootDir, dataDir || '.jarvis-data');
-  const store = new MissionStore({ rootDir: resolvedDataDir });
-  const ready = store.init();
-  const middleware = createJarvisMissionMiddleware(store, { allowLan });
+  const missionStore = new MissionStore({ rootDir: resolvedDataDir });
+  const artifactStore = new ArtifactStore({ rootDir: resolvedDataDir });
+  const approvalStore = new ApprovalStore({ rootDir: resolvedDataDir });
+  const modelPort = new OpenAIResponsesModelPort({ apiKey, model, reasoningEffort, fetchImpl });
+  const runtime = new PrimaryAgentRuntime({ missionStore, artifactStore, approvalStore, modelPort });
+  const ready = Promise.all([
+    missionStore.init(),
+    artifactStore.init(),
+    approvalStore.init(),
+  ]).then(() => runtime.init());
+  const middleware = createJarvisMissionMiddleware({
+    missionStore,
+    artifactStore,
+    approvalStore,
+    runtime,
+  }, { allowLan });
   const install = (middlewares) => {
     middlewares.use(async (req, res, next) => {
       await ready;

@@ -72,6 +72,13 @@
   color: rgba(0, 212, 255, 0.82);
 }
 
+#jarvis-mission-panel h4 {
+  margin: 14px 0 7px;
+  color: rgba(232, 234, 237, 0.48);
+  font: 8px/1.3 'JetBrains Mono', 'SF Mono', monospace;
+  letter-spacing: 0.14em;
+}
+
 .jarvis-close {
   padding: 0 4px;
   border: 0;
@@ -104,9 +111,11 @@
   line-height: 1.45;
 }
 
-.jarvis-create {
+.jarvis-create,
+.jarvis-run,
+.jarvis-approve,
+.jarvis-reject {
   width: 100%;
-  margin-top: 14px;
   padding: 11px;
   border: 1px solid rgba(0, 212, 255, 0.5);
   border-radius: 9px;
@@ -119,7 +128,24 @@
   cursor: pointer;
 }
 
-.jarvis-create:disabled {
+.jarvis-create { margin-top: 14px; }
+
+.jarvis-run {
+  margin-top: 10px;
+  color: #b9f4ff;
+  background: rgba(0, 212, 255, 0.1);
+}
+
+.jarvis-reject {
+  border-color: rgba(251, 113, 133, 0.42);
+  color: #fecdd3;
+  background: rgba(251, 113, 133, 0.08);
+}
+
+.jarvis-create:disabled,
+.jarvis-run:disabled,
+.jarvis-approve:disabled,
+.jarvis-reject:disabled {
   cursor: wait;
   opacity: 0.55;
 }
@@ -141,6 +167,79 @@
   border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
+.jarvis-selected {
+  margin-top: 8px !important;
+  color: rgba(232, 234, 237, 0.7);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.jarvis-review {
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px solid rgba(0, 212, 255, 0.18);
+  border-radius: 10px;
+  background: rgba(0, 212, 255, 0.035);
+}
+
+.jarvis-review[hidden] { display: none; }
+
+.jarvis-review header { margin-bottom: 10px !important; }
+
+.jarvis-review-state {
+  color: #facc15;
+  font: 8px/1.3 'JetBrains Mono', 'SF Mono', monospace;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.jarvis-summary,
+.jarvis-approval-prompt {
+  color: rgba(232, 234, 237, 0.82);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.jarvis-approval-prompt {
+  margin-top: 14px !important;
+  color: #b9f4ff;
+}
+
+.jarvis-observations,
+.jarvis-actions {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.jarvis-observations li,
+.jarvis-actions li {
+  display: grid;
+  gap: 4px;
+  color: rgba(232, 234, 237, 0.68);
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.jarvis-actions strong { color: rgba(232, 234, 237, 0.9); }
+
+.jarvis-classification {
+  width: fit-content;
+  color: rgba(110, 231, 183, 0.9);
+  font: 8px/1.2 'JetBrains Mono', 'SF Mono', monospace;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.jarvis-decision-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 12px 0 9px;
+}
+
 .jarvis-missions {
   display: grid;
   gap: 8px;
@@ -150,11 +249,27 @@
 }
 
 .jarvis-missions li {
-  display: grid;
-  gap: 3px;
-  padding: 9px 10px;
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.035);
+}
+
+.jarvis-mission-select {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: inherit;
+  color: inherit;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.jarvis-mission-select:hover,
+.jarvis-mission-select:focus-visible {
+  outline: 1px solid rgba(0, 212, 255, 0.38);
+  background: rgba(0, 212, 255, 0.06);
 }
 
 .jarvis-missions strong {
