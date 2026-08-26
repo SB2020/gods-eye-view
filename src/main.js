@@ -87,15 +87,17 @@ async function init() {
       Cesium.Ion.defaultAccessToken = cesiumToken;
     }
 
-    // Set Google Maps API key for 3D Tiles
+    // Google Photorealistic 3D Tiles need a key, but the Cesium/OSM stack has
+    // its own no-key fallback. Do not turn an optional photorealistic surface
+    // into a startup gate for the entire globe.
     const googleApiKey = import.meta.env.GOOGLE_MAPS_API_KEY;
-    if (!googleApiKey) {
-      throw new Error('GOOGLE_MAPS_API_KEY not found. Set it as an environment variable.');
+    if (googleApiKey) {
+      Cesium.GoogleMaps.defaultApiKey = googleApiKey;
     }
-    Cesium.GoogleMaps.defaultApiKey = googleApiKey;
 
-    // Expose API key globally for geocoding in locations.js
-    window.__GOOGLE_MAPS_API_KEY__ = googleApiKey;
+    // Geocoding features detect the empty value and report their narrower
+    // capability limit instead of blocking the globe.
+    window.__GOOGLE_MAPS_API_KEY__ = googleApiKey || '';
 
     // Create the Cesium viewer with minimal chrome
     const viewer = new Cesium.Viewer('cesiumContainer', {
