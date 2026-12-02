@@ -10,11 +10,8 @@
 /**
  * Maximum distance to a curated POI that still reads as "NEAR" it.
  *
- * The 2026-08-20 QA hunt found the HUD announcing NEAR SACRE-COEUR (PARIS) 2470KM
- * while parked over Moscow, and NEAR LINCOLN MEMORIAL 962KM over Chicago — the old
- * bound was 2,500 km, roughly a continent. The POI catalogue only covers eight
- * cities, so anywhere else on Earth matched whichever landmark happened to be
- * closest and reported an absurd distance as if it were a locality.
+ * The curated catalogue covers a few cities. Without a bound, the nearest POI
+ * can be a continent away and the HUD would report it as a locality.
  *
  * 150 km is metro scale: a camera over San Francisco still reads NEAR ALCATRAZ, a
  * camera over DC still reads NEAR its monuments, and Chicago (962 km from the
@@ -22,6 +19,14 @@
  * already worked for Honolulu and Rio.
  */
 export const NEAR_POI_MAX_KM = 150;
+
+/** The English locality line; the HUD passes hudLocalityFormat.js instead. */
+const ENGLISH_LOCALITY = Object.freeze({
+  near: ({ poi, city, distKm }) =>
+    `NEAR ${poi.toUpperCase()} (${city.toUpperCase()}) ${Math.round(distKm)}KM`,
+  sector: ({ latDeg, lonDeg }) =>
+    `SECTOR ${coordinateTag(latDeg, 'N', 'S')} ${coordinateTag(lonDeg, 'E', 'W')}`,
+});
 
 /**
  * Format one hemisphere-tagged coordinate, e.g. `21.33N` / `157.80W`.
@@ -42,13 +47,25 @@ function coordinateTag(value, positive, negative) {
  *   catalogue is empty.
  * @param {number} latDeg Camera latitude in decimal degrees.
  * @param {number} lonDeg Camera longitude in decimal degrees.
+ * @param {{near: Function, sector: Function}} [format] Builds the line from
+ *   `{ poi, city, distKm }` or `{ latDeg, lonDeg }`; names arrive as
+ *   catalogued (`Tokyo`), not upper-cased.
  * @returns {string} `NEAR <POI> (<CITY>) <N>KM` within the bound (inclusive),
  *   otherwise `SECTOR <lat> <lon>`.
  */
-export function composeLocalityTag(nearest, latDeg, lonDeg) {
+export function composeLocalityTag(
+  nearest,
+  latDeg,
+  lonDeg,
+  format = ENGLISH_LOCALITY,
+) {
   const distKm = Number(nearest?.distKm);
   if (nearest && Number.isFinite(distKm) && distKm <= NEAR_POI_MAX_KM) {
-    return `NEAR ${String(nearest.poi).toUpperCase()} (${String(nearest.city).toUpperCase()}) ${Math.round(distKm)}KM`;
+    return format.near({
+      poi: String(nearest.poi),
+      city: String(nearest.city),
+      distKm,
+    });
   }
-  return `SECTOR ${coordinateTag(latDeg, 'N', 'S')} ${coordinateTag(lonDeg, 'E', 'W')}`;
+  return format.sector({ latDeg, lonDeg });
 }

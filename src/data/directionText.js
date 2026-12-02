@@ -11,37 +11,52 @@
  *   2. Free-form name/description text ("5TH ST / WEST AVE", "N LAMAR BLVD") is
  *      full of STREET names that merely contain a cardinal word. Reading a bare
  *      "West" there as a facing direction mis-orients the camera with false
- *      confidence (59 of ~1000 Austin cameras hit this — field review
- *      2026-07-04). There, only explicit travel forms ("WESTBOUND"/"WB") count —
+ *      confidence. There, bare NORTH/SOUTH/EAST/WEST are ignored; travel forms
+ *      ("WESTBOUND"/"WB") and intercardinals ("NE", "SOUTHWEST") still count —
  *      leave `allowBare=false` (the default).
  *
- * Recognizes full travel words ("NORTHBOUND"), abbreviations ("NB"), and —
- * only when `allowBare` is set — bare cardinals ("NORTH").
+ * Recognizes travel words ("NORTHBOUND", "NB"), intercardinals ("NORTHEAST",
+ * "NE"), and — only when `allowBare` is set — bare cardinals ("NORTH").
  *
  * @param {string} value - Direction text (case-insensitive).
- * @param {boolean} [allowBare=false] - Match bare cardinal words. Use ONLY for
- *   dedicated direction fields, never for free-form name inference.
+ * @param {boolean} [allowBare=false] - Also match bare NORTH/SOUTH/EAST/WEST.
+ *   Use ONLY for dedicated direction fields, never for free-form name
+ *   inference.
  * @returns {number} Heading in degrees [0..360), or NaN if unrecognized.
  */
 export function directionToHeading(value, allowBare = false) {
-  const text = String(value || '').trim().toUpperCase();
+  const text = String(value || '')
+    .trim()
+    .toUpperCase();
   if (!text) return NaN;
-  // Explicit travel/intercardinal forms — safe on free-form text (a street
-  // name almost never contains "NORTHBOUND" or a lone "NB" token).
-  if (/\bNORTHBOUND\b|\bNB\b/.test(text)) return 0;
-  if (/\bSOUTHBOUND\b|\bSB\b/.test(text)) return 180;
-  if (/\bEASTBOUND\b|\bEB\b/.test(text)) return 90;
-  if (/\bWESTBOUND\b|\bWB\b/.test(text)) return 270;
-  if (/\bNORTHEAST\b|\bNE\b/.test(text)) return 45;
-  if (/\bNORTHWEST\b|\bNW\b/.test(text)) return 315;
-  if (/\bSOUTHEAST\b|\bSE\b/.test(text)) return 135;
-  if (/\bSOUTHWEST\b|\bSW\b/.test(text)) return 225;
-  // Bare cardinals — dedicated direction fields only.
-  if (allowBare) {
-    if (/\bNORTH\b/.test(text)) return 0;
-    if (/\bSOUTH\b/.test(text)) return 180;
-    if (/\bEAST\b/.test(text)) return 90;
-    if (/\bWEST\b/.test(text)) return 270;
+  const tiers = [
+    [
+      [/\bNORTHBOUND\b|\bNB\b/, 0],
+      [/\bSOUTHBOUND\b|\bSB\b/, 180],
+      [/\bEASTBOUND\b|\bEB\b/, 90],
+      [/\bWESTBOUND\b|\bWB\b/, 270],
+    ],
+    [
+      [/\bNORTHEAST\b|\bNE\b/, 45],
+      [/\bNORTHWEST\b|\bNW\b/, 315],
+      [/\bSOUTHEAST\b|\bSE\b/, 135],
+      [/\bSOUTHWEST\b|\bSW\b/, 225],
+    ],
+  ];
+  if (allowBare)
+    tiers.push([
+      [/\bNORTH\b/, 0],
+      [/\bSOUTH\b/, 180],
+      [/\bEAST\b/, 90],
+      [/\bWEST\b/, 270],
+    ]);
+  for (const forms of tiers) {
+    const headings = new Set();
+    for (const [pattern, heading] of forms) {
+      if (pattern.test(text)) headings.add(heading);
+    }
+    if (headings.size)
+      return headings.size === 1 ? headings.values().next().value : NaN;
   }
   return NaN;
 }

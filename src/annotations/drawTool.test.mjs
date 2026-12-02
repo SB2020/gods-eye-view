@@ -1,0 +1,224 @@
+// STRUCTURAL contracts only: where files live and which ids the markup carries.
+// Things a running test cannot observe.
+//
+// Everything about the tool's BEHAVIOUR — the pointer lease, borrowing and
+// restoring the viewer's own click actions, teardown, the Enter key, preview
+// heights, Clear — is asserted against the running module in
+// `drawToolBehaviour.test.mjs`, not by reading this file's source.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '..',
+  '..',
+);
+const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+const tool = () => read('src/annotations/drawTool.js');
+
+test('the application composition wires the draw tool and owns its teardown', () => {
+  const tools = read('src/app/tools.js');
+  const engineAt = tools.indexOf('const annotations = initAnnotations({');
+  const drawAt = tools.indexOf(
+    'const drawTool = initDrawTool({\n    viewer,\n    annotations,\n    navigation: styleManager,\n    publish: (view) => displayStore.publishDraw(view),',
+  );
+  assert.ok(engineAt >= 0, 'initAnnotations call missing');
+  assert.ok(
+    drawAt > engineAt,
+    'initDrawTool must follow initAnnotations and receive its engine',
+  );
+  assert.match(
+    tools,
+    /import \{ initDrawTool \} from '\.\.\/annotations\/drawTool\.js';/,
+  );
+  // The tool holds a pointer claim, DOM listeners and a data source, so the
+  // application lifetime disposes it — not whoever last pressed the button.
+  const deferAt = tools.indexOf('defer(() => drawTool?.destroy());');
+  assert.ok(deferAt > drawAt, 'the shell must defer the draw tool teardown');
+});
+
+test('the engine resolves manual geometry before any name resolution', () => {
+  const engine = read('src/annotations/annotationEngine.js');
+  const resolveAt = engine.indexOf(
+    'async function resolveSpec(spec, signal) {',
+  );
+  const manualAt = engine.indexOf(
+    'if (isManualSpec(spec, type)) return resolveManualSpec(spec, type, viewer);',
+    resolveAt,
+  );
+  const routeAt = engine.indexOf("if (type === 'route') {", resolveAt);
+  assert.ok(
+    manualAt > resolveAt && manualAt < routeAt,
+    'manual specs must short-circuit ahead of the route/arrow/area resolvers',
+  );
+  assert.match(
+    engine,
+    /if \(mode === 'manual'\) return baseLabel \? `\$\{baseLabel\} — \$\{dist\}` : dist;/,
+    'a drawn line reports length, never a walk time',
+  );
+});
+
+test('the Draw control markup carries the ids the tool binds to', () => {
+  // UTILITIES ▸ Draw is a Vue view (DrawControls, with DrawMarkList for the
+  // drawn shapes' rows), rendered into the Utilities panel.
+  const html = [
+    read('src/ui/views/panels/DrawControls.vue'),
+    read('src/ui/views/panels/DrawMarkList.vue'),
+  ].join('\n');
+  const ids = [
+    'draw-toggle',
+    'draw-mode-row',
+    'draw-colors',
+    'draw-label-row',
+    'draw-clear',
+    'draw-hint',
+    'draw-mark-list',
+  ];
+  for (const id of ids) {
+    assert.match(
+      html,
+      new RegExp(`id="${id}"`),
+      `#${id} missing from the Draw views`,
+    );
+  }
+  // Shapes are icons, named for screen readers and tooltips.
+  for (const [shape, icon] of [
+    ['area', 'pentagon'],
+    ['line', 'timeline'],
+    ['pin', 'location_on'],
+  ]) {
+    assert.match(
+      html,
+      new RegExp(`icon: '${icon}', attrs: \\{ 'data-shape': '${shape}' \\}`),
+      `shape button ${shape} missing`,
+    );
+  }
+  assert.ok(
+    read('src/ui/views/LayerPanelsView.vue').includes('<DrawControls />'),
+    'the Utilities panel renders Draw',
+  );
+  assert.ok(
+    !read('src/ui/views/panels/DisplayPanel.vue').includes('draw-toggle'),
+    'Draw is no longer in DISPLAY',
+  );
+  // The rows and the hint render what the tool publishes; the controls
+  // call the actions the tool connects to the display store.
+  for (const action of [
+    "act('toggleDraw')",
+    "act('setDrawShape', $event)",
+    "act('setDrawColor', $event)",
+    "act('clearDraw')",
+    "act('renameDrawMark', row.id, next)",
+    "act('recolorDrawMark', row.id, color)",
+    "act('toggleDrawMark', row.id)",
+    "act('flyToDrawMark', row.id)",
+    "act('removeDrawMark', row.id)",
+  ]) {
+    assert.ok(html.includes(action), `the Draw views must call ${action}`);
+    const name = /act\('([a-zA-Z]+)'/.exec(action)[1];
+    assert.match(
+      tool(),
+      new RegExp(`\\b${name}: `),
+      `drawTool must answer ${name}`,
+    );
+  }
+});
+
+test('the DISPLAY rail styles live in their current owner, not the shim', () => {
+  // The PR this came from was written against the pre-refactor layout, where
+  // these rules lived in the root style.css. That file is an import shim now,
+  // and putting rules back into it would silently undo the split.
+  const shim = read('style.css');
+  const rules = shim
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n')
+    .filter((line) => line.trim() && !/^@import '[^']+';$/.test(line.trim()));
+  assert.deepEqual(rules, [], 'style.css is an import shim, not a stylesheet');
+  assert.doesNotMatch(
+    shim,
+    /draw-hint|draw-color/,
+    'draw styles belong to a component stylesheet',
+  );
+  const controls = read('src/ui/styles/controls.css');
+  for (const rule of [
+    '#draw-mode-row',
+    '#draw-label-row',
+    '.draw-color',
+    '.draw-mark-name',
+    '.draw-clear-btn',
+    '.draw-hint',
+    'body.gev-drawing',
+  ]) {
+    assert.ok(
+      controls.includes(rule),
+      `${rule} must live in src/ui/styles/controls.css`,
+    );
+  }
+});
+
+test('nothing promises a GeoJSON export for drawn shapes', () => {
+  for (const file of [
+    'src/annotations/drawTool.js',
+    'src/annotations/drawMode.js',
+  ]) {
+    assert.doesNotMatch(
+      read(file),
+      /GeoJSON/i,
+      `${file} still claims a GeoJSON export`,
+    );
+  }
+});
+
+test('draped marks classify onto terrain as well as 3D tiles', () => {
+  // CESIUM_3D_TILE alone rendered nothing on a keyless boot, where Cesium's own
+  // globe carries the imagery and there are no tiles to classify against. The
+  // rendered proof is in scripts/qa-draw-tool.mjs, which counts stroke pixels
+  // against a keyless server; this stops the constant being narrowed again.
+  const renderer = read('src/annotations/worldAnnotationRenderer.js');
+  assert.match(renderer, /const CLAMP_TO = 'both';/);
+  assert.doesNotMatch(renderer, /clampTo: '(tiles|terrain)'/);
+});
+
+test('the draw modules are registered for formatting and boundary checks', () => {
+  const formatScope = JSON.parse(read('scripts/format-scope.json'));
+  for (const file of [
+    'src/annotations/drawMode.js',
+    'src/annotations/drawMode.test.mjs',
+    'src/annotations/drawTool.js',
+    'src/annotations/drawTool.test.mjs',
+    'src/data/inputOwnership.js',
+  ]) {
+    assert.ok(
+      formatScope.includes(file),
+      `${file} must be in the formatting scope`,
+    );
+  }
+  const boundaries = JSON.parse(read('scripts/package-boundaries.json'));
+  const owners = (file) =>
+    Object.entries(boundaries)
+      .filter(([, group]) => group.modules?.includes(file))
+      .map(([name]) => name);
+  for (const file of [
+    'src/annotations/drawMode.js',
+    'src/annotations/drawTool.js',
+    'src/data/inputOwnership.js',
+  ]) {
+    assert.ok(
+      owners(file).length > 0,
+      `${file} must be owned by at least one boundary group`,
+    );
+  }
+  // Every layer that consults the shared claim has to own the module it reads,
+  // or its bundle fails the boundary check.
+  for (const group of ['alpr-cameras', 'vessel-layer', 'satellites-layer']) {
+    assert.ok(
+      boundaries[group]?.modules.includes('src/data/inputOwnership.js'),
+      `${group} consults the pointer claim and must own the module`,
+    );
+  }
+  const exports = JSON.parse(read('package.json')).exports;
+  assert.equal(exports['./annotations'], './src/annotations/index.js');
+});

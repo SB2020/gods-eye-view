@@ -182,7 +182,7 @@ test('taxiing aircraft over nonzero terrain resolves every poll after the first 
 
 // ---------------------------------------------------------------------------
 // geoidSurfaceLastResortM — the geoid guess must never outrank what the
-// contact already knows (field incident 2026-08-21: a Re:Earth outage plus
+// contact already knows (owner incident 2026-08-21: a Re:Earth outage plus
 // this guess dropped a parked contact through the mesh at a Texas field).
 // ---------------------------------------------------------------------------
 

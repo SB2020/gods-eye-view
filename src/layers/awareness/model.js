@@ -1,0 +1,196 @@
+import {
+  AWARENESS_MOTION_REFRESH_MS,
+  AWARENESS_REFRESH_MS,
+  AWARENESS_MOTION_SETTLE_MS,
+  AWARENESS_REEVALUATE_DISTANCE_M,
+} from './policy.js';
+import { awarenessResultsAreLive } from './panel.js';
+
+/**
+ * Whether focusing a Context target may take ownership of the camera.
+ * Cockpit owns the camera at 20 Hz, so non-aircraft targets remain selectable
+ * there but must not start a competing flyTo animation.
+ *
+ * @param {string} layerId Context target layer id.
+ * @param {HTMLElement|null} [body=document.body] Document body to inspect.
+ * @returns {boolean} Whether the target may start a camera flight.
+ */
+
+export function contextTargetFlyToAllowed(
+  layerId,
+  body = globalThis.document?.body,
+) {
+  const nonAircraft =
+    layerId === 'ais-live-vessels' || layerId === 'military-installations';
+  return !nonAircraft || !body?.classList?.contains('cockpit-mode');
+}
+
+/**
+ * Refresh cadence for the Contacts direction arrows and card readouts: the
+ * motion cadence while the camera moves, the parked one otherwise. The cadence
+ * is applied in `scene.preRender`, so a faster interval only uses frames camera
+ * motion already forces; a parked scene renders nothing and must stay quiet.
+ * @param {boolean} cameraMoving Whether the camera pose changed since the last frame.
+ * @returns {number} Minimum ms between refreshes.
+ */
+
+export function awarenessRefreshIntervalMs(cameraMoving) {
+  return cameraMoving ? AWARENESS_MOTION_REFRESH_MS : AWARENESS_REFRESH_MS;
+}
+
+/**
+ * Decide, for one rendered frame, whether the view counts as MOVING and whether
+ * the Contacts readout may refresh.
+ *
+ * The pose signature is quantized (~10 m / ~0.06°), so motion ends only after
+ * the pose has been unchanged for AWARENESS_MOTION_SETTLE_MS, and
+ * AWARENESS_MOTION_REFRESH_MS is a hard floor in every state.
+ *
+ * @param {object} input
+ * @param {number} input.nowMs This frame's clock.
+ * @param {number} input.lastRefreshMs When the readout last refreshed.
+ * @param {number} input.lastPoseChangeMs When the camera pose last changed bins.
+ * @param {boolean} input.wasMoving Whether the previous frame counted as moving.
+ * @returns {{moving: boolean, refresh: boolean}}
+ */
+
+export function awarenessRefreshDecision({
+  nowMs,
+  lastRefreshMs,
+  lastPoseChangeMs,
+  wasMoving,
+}) {
+  const moving = nowMs - lastPoseChangeMs < AWARENESS_MOTION_SETTLE_MS;
+  // The single frame where hysteresis expires: settle the readout at rest
+  // instead of leaving it up to a parked interval stale.
+  const settling = Boolean(wasMoving) && !moving;
+  const sinceRefresh = nowMs - lastRefreshMs;
+  const refresh =
+    sinceRefresh >= awarenessRefreshIntervalMs(true) &&
+    (moving || settling || sinceRefresh >= awarenessRefreshIntervalMs(false));
+  return { moving, refresh };
+}
+
+/**
+ * Decide whether a source-scoped clear was an eviction rather than a deselect.
+ *
+ * Both arrive on the same events: the owning layer calls the same teardown for
+ * "the user clicked away" and "this contact aged out of the feed". Only the
+ * origin separates them, and it matters — a deliberate clear takes the Contact
+ * panel down, while an eviction must keep it up in its CONTACT LOST state, or
+ * the panel disappears out from under its own PREVIOUS/NEXT controls.
+ * @param {{reason?: string}|null} cleared Cleared source detail.
+ * @returns {boolean} Whether the subject left the feed on its own.
+ */
+
+export function awarenessClearIsEviction(cleared) {
+  return cleared?.reason === 'evicted';
+}
+
+/**
+ * Decide whether proximity cohorts need an expensive rescan.
+ * @param {object} input Refresh evidence.
+ * @param {boolean} input.force Explicit invalidation.
+ * @param {boolean} input.hasResults Whether a prior evaluation exists.
+ * @param {number} input.movementM Subject displacement since evaluation.
+ * @param {boolean} input.sourceRevisionChanged Whether any source state changed.
+ * @returns {boolean} Whether cohorts should be evaluated again.
+ */
+
+export function awarenessRefreshRequired({
+  force,
+  hasResults,
+  movementM,
+  sourceRevisionChanged,
+}) {
+  return Boolean(
+    force ||
+    !hasResults ||
+    sourceRevisionChanged ||
+    !Number.isFinite(movementM) ||
+    movementM >= AWARENESS_REEVALUATE_DISTANCE_M,
+  );
+}
+
+/** Build the read-only Awareness snapshot shared with compact HUD consumers. */
+
+export function buildAwarenessContextSnapshot(
+  results,
+  navigation = {},
+  { subjectPresent = true } = {},
+) {
+  if (!results) return null;
+  return {
+    subject: { ...results.subject },
+    // Whether the subject is still reported by its source. The cockpit Contact
+    // readout holds its last-known values behind a CONTACT LOST cue when this
+    // is false, rather than presenting frozen geometry as a live reading.
+    subjectPresent: subjectPresent !== false,
+    evaluatedAt: results.evaluatedAt,
+    radiusM: results.radiusM,
+    cohorts: results.cohorts.map((cohort) => ({
+      id: cohort.id,
+      label: cohort.label,
+      source: cohort.source,
+      sourceStatus: cohort.sourceStatus || null,
+      coverage: cohort.coverage || null,
+      relationship: cohort.summary.relationship,
+      count: cohort.summary.count,
+      complete: cohort.summary.complete !== false,
+      truncated: cohort.summary.truncated === true,
+      reason: cohort.summary.reason,
+      nearest: cohort.summary.nearest.slice(),
+    })),
+    navigation: { ...navigation },
+  };
+}
+
+export function createModel({ state: layerState, services, parts }) {
+  const flightsLayer = services.flights;
+  const militaryFlightsLayer = services.military;
+
+  function navigationState() {
+    return {
+      canPrevious: layerState.navigationIndex > 0,
+      canFocus: Boolean(layerState.subject),
+      canNext: parts.navigation.canNavigateNext(),
+    };
+  }
+
+  /**
+   * Whether Contacts genuinely has per-frame work right now.
+   *
+   * The direction arrows are screen-projected against the camera basis, so they
+   * must be redrawn every frame while the view MOVES. Parked, or with no live
+   * cohort to point at — nothing selected, every feed empty, every feed failed —
+   * there is nothing to animate and Contacts must not be the reason the whole
+   * scene keeps repainting.
+   * @param {object} [snapshot] Explicit state, for tests.
+   * @returns {boolean}
+   */
+
+  function awarenessNeedsContinuousRender({
+    cameraMoving = layerState.cameraMoving,
+    hasSubject = Boolean(layerState.subject),
+    hasLiveResults = awarenessResultsAreLive(layerState.results),
+  } = {}) {
+    return Boolean(cameraMoving && hasSubject && hasLiveResults);
+  }
+
+  /**
+   * Release any aircraft-owned follow camera before a non-aircraft context
+   * selection takes ownership. Both layers are safe no-ops when idle and release
+   * Cesium tracking in place, so the subsequent vessel/site framing starts from
+   * the current view without the previous aircraft continuing to drag it.
+   */
+
+  function releaseAircraftTracking() {
+    flightsLayer.stopTracking();
+    militaryFlightsLayer.stopTracking();
+  }
+  return {
+    navigationState,
+    awarenessNeedsContinuousRender,
+    releaseAircraftTracking,
+  };
+}

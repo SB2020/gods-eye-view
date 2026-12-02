@@ -1,14 +1,13 @@
 /**
  * Adapter from /api/firms proxy records (src/data/firmsCsv.js shape) to the
- * internal fire-record shape rendered by firmsHeatmap.js. Pure — no Cesium,
- * so the mapping is unit-testable. The normalization helpers previously
- * lived module-private in firmsHeatmap.js and moved here with the live-data
- * swap (2026-07-16).
+ * internal fire-record shape the Active Fires layer (src/layers/firms/)
+ * renders. Pure — no Cesium.
  */
+import { acquisitionMsUtc } from './firmsCsv.js';
 
 /**
- * Map proxy fire records into internal fire records. Records with
- * non-finite coordinates are skipped; `index` is the post-skip position
+ * Map proxy fire records into internal fire records. Records with missing,
+ * non-numeric or out-of-range (WGS84) coordinates are skipped; `index` is the post-skip position
  * (it keys pick ids and context-store ids, so it must stay sequential).
  * `contextEntity`/`position` start null and are lazily filled by the layer.
  * @param {?Array<Object>} records - /api/firms `fires` array.
@@ -21,7 +20,15 @@ export function adaptFirmsRecords(records) {
   for (const record of records) {
     const lat = Number(record?.lat);
     const lon = Number(record?.lon);
-    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    if (
+      !hasCoordinateValue(record?.lat) ||
+      !hasCoordinateValue(record?.lon) ||
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lon) ||
+      Math.abs(lat) > 90 ||
+      Math.abs(lon) > 180
+    )
+      continue;
     fires.push({
       index: fires.length,
       lat,
@@ -68,21 +75,12 @@ export function normalizeConfidence(value) {
  * @returns {number} Epoch milliseconds, or 0 when unparseable.
  */
 export function parseAcquisitionMs(date, time, cache = new Map()) {
-  if (typeof date !== 'string' || date.length < 10) return 0;
   const key = `${date}:${time ?? ''}`;
-  const cached = cache.get(key);
-  if (cached !== undefined) return cached;
-
-  const year = Number(date.slice(0, 4));
-  const month = Number(date.slice(5, 7));
-  const day = Number(date.slice(8, 10));
-  const hhmm = String(time ?? '0000').padStart(4, '0');
-  const hours = Number(hhmm.slice(0, 2));
-  const minutes = Number(hhmm.slice(2, 4));
-  const valid = Number.isFinite(year) && Number.isFinite(month) && Number.isFinite(day)
-    && Number.isFinite(hours) && Number.isFinite(minutes);
-  const ms = valid ? Date.UTC(year, month - 1, day, hours, minutes) : 0;
-  cache.set(key, ms);
+  let ms = cache.get(key);
+  if (ms === undefined) {
+    ms = acquisitionMsUtc(date, time) || 0;
+    cache.set(key, ms);
+  }
   return ms;
 }
 
@@ -105,4 +103,12 @@ function clamp01(value) {
 function finiteNumber(value) {
   const number = Number(value);
   return Number.isFinite(number) ? number : 0;
+}
+
+// Same rule as parseFirmsCsv: a blank or non-numeric value is not a zero.
+function hasCoordinateValue(value) {
+  return (
+    typeof value === 'number' ||
+    (typeof value === 'string' && value.trim() !== '')
+  );
 }

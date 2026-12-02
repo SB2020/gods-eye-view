@@ -3,34 +3,42 @@
  * neighborhood boundaries that OSM tags as label-nodes-only (Chinatown, the Marina, the
  * Mission, …). It sits AHEAD of the live-Overpass / synthesis path in the resolver, so
  * covered neighborhoods resolve instantly to a REAL boundary with no network dependency
- * because the live Overpass path is slow and inconsistent for neighborhoods.
+ * (the live-Overpass path is slow and flaky for neighborhoods).
  *
  * Source-agnostic: each city is a `{name, geometry}` GeoJSON file in
  * `local_data/neighborhoods/`. Swap the file (e.g. to public-domain DataSF) without
  * touching this module — see `local_data/neighborhoods/SOURCE.md`.
  */
 
+import { loadBundledJson } from './bundledJson.js';
+import { pointInRing } from '../geoDistance.js';
 import { createRetryableLoader } from './retryableLoad.js';
 
 // bbox = [west, south, east, north]; only load a city file when the point falls in its box.
 const CITY_FILES = [
-  { id: 'san-francisco', bbox: [-122.55, 37.70, -122.35, 37.84], loader: () => import('./local_data/neighborhoods/san-francisco.json') },
+  {
+    id: 'san-francisco',
+    bbox: [-122.55, 37.7, -122.35, 37.84],
+    url: new URL(
+      './local_data/neighborhoods/san-francisco.json',
+      import.meta.url,
+    ),
+  },
 ];
 
-const isNode = typeof process !== 'undefined' && !!process.versions?.node
-  && typeof window === 'undefined';
-
 /**
- * city id → memoized loader. Failures are NOT memoized: a transient
- * chunk-load error used to cache an empty array forever, silently demoting
- * every later neighborhood ask to the slow live-Overpass ladder for the rest
- * of the session, indistinguishably from "not in a covered city".
+ * City id → memoized loader. Retry transient chunk-load errors on the next request.
+ * Caching an empty result would send every later neighborhood lookup to live Overpass.
  * @type {Map<string, () => Promise<Array>>}
  */
 const _cityLoaders = new Map();
 
 function normalize(s) {
-  return String(s || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return String(s || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9 ]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 /**
@@ -44,17 +52,18 @@ const NAME_ALIASES = new Map([
   ['downtown', 'financial district south beach'],
 ]);
 
-/** Ray-casting point-in-ring. ring = [[lon,lat], …]. */
-function pointInRing(lon, lat, ring) {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const xi = ring[i][0]; const yi = ring[i][1];
-    const xj = ring[j][0]; const yj = ring[j][1];
-    const intersect = ((yi > lat) !== (yj > lat))
-      && (lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi);
-    if (intersect) inside = !inside;
-  }
-  return inside;
+const FILLER_WORDS = new Set([
+  'the',
+  'district',
+  'neighborhood',
+  'neighbourhood',
+]);
+
+/** Whether a feature's words are all of the query's, ignoring filler words. */
+function sameWords(featureWords, queryWords) {
+  const f = new Set(featureWords.filter((w) => !FILLER_WORDS.has(w)));
+  const q = [...queryWords].filter((w) => !FILLER_WORDS.has(w));
+  return q.length === f.size && q.every((w) => f.has(w));
 }
 
 /** Normalize Polygon | MultiPolygon → array of polygons (each = [outerRing, ...holes]). */
@@ -69,11 +78,13 @@ function toPolygons(geom) {
 function containingOuterRing(feature, lon, lat) {
   for (const poly of toPolygons(feature.geometry)) {
     const outer = poly[0];
-    if (!outer || outer.length < 3) continue;
-    if (!pointInRing(lon, lat, outer)) continue;
+    if (!pointInRing(outer, lat, lon)) continue;
     let inHole = false;
     for (let h = 1; h < poly.length; h++) {
-      if (pointInRing(lon, lat, poly[h])) { inHole = true; break; }
+      if (pointInRing(poly[h], lat, lon)) {
+        inHole = true;
+        break;
+      }
     }
     if (!inHole) return outer;
   }
@@ -94,18 +105,7 @@ function cityLoader(city) {
   let loader = _cityLoaders.get(city.id);
   if (!loader) {
     loader = createRetryableLoader(async () => {
-      let fc;
-      if (isNode) {
-        // node:test path — plain dynamic JSON import needs an import attribute in Node,
-        // so read the file directly (same dual-path pattern as naturalEarthRegions.js).
-        const { readFileSync } = await import(/* @vite-ignore */ 'node:fs');
-        const url = new URL(`./local_data/neighborhoods/${city.id}.json`, import.meta.url);
-        fc = JSON.parse(readFileSync(url, 'utf8'));
-      } else {
-        // Vite bundles the JSON file as a module.
-        const mod = await city.loader();
-        fc = mod.default || mod;
-      }
+      const fc = await loadBundledJson(city.url);
       return Array.isArray(fc.features) ? fc.features : [];
     });
     _cityLoaders.set(city.id, loader);
@@ -119,7 +119,10 @@ async function loadCity(city) {
   } catch (error) {
     // The caller falls back to the live resolver ladder, which looks exactly
     // like "no bundled coverage" — say so once, out loud, instead.
-    console.warn(`[neighborhoods] ${city.id} pack unavailable:`, error?.message || error);
+    console.warn(
+      `[neighborhoods] ${city.id} pack unavailable:`,
+      error?.message || error,
+    );
     return [];
   }
 }
@@ -129,17 +132,31 @@ async function loadCity(city) {
  * @param {number} lat
  * @param {number} lon
  * @param {string} matchName - the geocoder's canonical place name (e.g. "Marina District")
+ * @param {{exact?: boolean}} [options] - `exact`: the name must be the whole ask
+ *   (ignoring "the", "district", "neighborhood"), for asks no geocoder has typed
+ *   ("the Mission District" matches Mission; "Mission Dolores Park" does not).
  * @returns {Promise<{ring:[number,number][], name:string}|null>} the outer ring + matched
  *   neighborhood name, or null when the point isn't in a covered city / no match.
  */
-export async function lookupNeighborhoodRing(lat, lon, matchName) {
-  const city = CITY_FILES.find((c) => lon >= c.bbox[0] && lat >= c.bbox[1] && lon <= c.bbox[2] && lat <= c.bbox[3]);
+export async function lookupNeighborhoodRing(
+  lat,
+  lon,
+  matchName,
+  { exact = false } = {},
+) {
+  const city = CITY_FILES.find(
+    (c) =>
+      lon >= c.bbox[0] &&
+      lat >= c.bbox[1] &&
+      lon <= c.bbox[2] &&
+      lat <= c.bbox[3],
+  );
   if (!city) return null;
   const feats = await loadCity(city);
   if (!feats.length) return null;
 
-  // Old/colloquial names whose DataSF taxonomy equivalent has a longer name
-  // (P0-2 swap): the word-subset matcher requires every feature-name word in
+  // Old/colloquial names whose DataSF taxonomy equivalent has a longer name. The
+  // word-subset matcher requires every feature-name word in
   // the query, so "Financial District" can never match "Financial
   // District/South Beach" without this. Exact-normalized-key aliases only —
   // no fuzzy aliasing.
@@ -161,14 +178,22 @@ export async function lookupNeighborhoodRing(lat, lon, matchName) {
     if (!fname) continue;
     const fWords = fname.split(' ').filter(Boolean);
     if (!fWords.length || !fWords.every((w) => qWords.has(w))) continue; // require name match
+    if (exact && !sameWords(fWords, qWords)) continue;
     const containRing = containingOuterRing(f, lon, lat);
     const ring = containRing || largestOuterRing(f.geometry);
     if (!ring) continue;
-    const cand = { ring, name: f.properties.name, contains: !!containRing, fwordCount: fWords.length };
+    const cand = {
+      ring,
+      name: f.properties.name,
+      contains: !!containRing,
+      fwordCount: fWords.length,
+    };
     // Prefer a feature that CONTAINS the point, then the most specific name (most words).
-    if (!best
-      || (cand.contains && !best.contains)
-      || (cand.contains === best.contains && cand.fwordCount > best.fwordCount)) {
+    if (
+      !best ||
+      (cand.contains && !best.contains) ||
+      (cand.contains === best.contains && cand.fwordCount > best.fwordCount)
+    ) {
       best = cand;
     }
   }

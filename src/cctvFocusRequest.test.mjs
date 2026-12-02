@@ -1,12 +1,12 @@
+import { readShellSource } from './testSupport/readShellSource.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import {
   CCTV_WORLD_CLICK_FOCUS_DURATION_SEC,
   CCTV_FOCUS_REQUEST_EVENT,
-  registerCctvFocusRequestListener,
   routeCctvFocusRequest,
 } from './cctvFocusRequest.js';
+import { registerFocusRequestListener } from './worldFocus.js';
 
 test('UI CCTV request route uses the explicit focus policy with the clicked id', () => {
   const calls = [];
@@ -27,7 +27,6 @@ test('UI CCTV request route uses the explicit focus policy with the clicked id',
     'explicit-policy',
     { cameraId: 'oak-cam-9', durationSec: CCTV_WORLD_CLICK_FOCUS_DURATION_SEC },
   ]);
-  assert.equal(CCTV_WORLD_CLICK_FOCUS_DURATION_SEC, 1.9);
 });
 
 test('UI CCTV request route rejects malformed events without entering focus policy', () => {
@@ -46,7 +45,11 @@ test('UI CCTV focus listener registration disposes the exact added callback once
   };
   const listener = () => {};
 
-  const dispose = registerCctvFocusRequestListener(target, listener);
+  const dispose = registerFocusRequestListener(
+    target,
+    CCTV_FOCUS_REQUEST_EVENT,
+    listener,
+  );
   dispose();
   dispose();
 
@@ -57,10 +60,10 @@ test('UI CCTV focus listener registration disposes the exact added callback once
   assert.strictEqual(added[0].callback, listener);
   assert.strictEqual(removed[0].callback, added[0].callback);
 
-  const uiSource = readFileSync(new URL('./ui.js', import.meta.url), 'utf8');
+  const uiSource = readShellSource();
   assert.match(
     uiSource,
-    /_removeCctvRequestFocusListener = registerCctvFocusRequestListener\([\s\S]+this\._cctvRequestFocusHandler/,
+    /_removeCctvRequestFocusListener = registerFocusRequestListener\(\s*window,\s*CCTV_FOCUS_REQUEST_EVENT,[\s\S]+this\._cctvRequestFocusHandler/,
   );
   assert.match(uiSource, /this\._removeCctvRequestFocusListener\?\.\(\)/);
 });

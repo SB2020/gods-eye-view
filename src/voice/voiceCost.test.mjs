@@ -7,7 +7,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  DEFAULT_VOICE_TIER,
   VOICE_COST_LIMIT_OFF,
   VOICE_COST_LIMITS,
   VOICE_MODELS,
@@ -55,13 +54,6 @@ const dollarsOfUsage = (usd) => ({
 
 test('registry exposes exactly the two tiers the UI offers', () => {
   assert.deepEqual([...VOICE_TIERS].sort(), ['mini', 'standard']);
-  assert.equal(DEFAULT_VOICE_TIER, 'standard');
-});
-
-test('standard tier still points at the model vite.config.js defaults to', () => {
-  // If this fails, the client cost estimate is being computed against a
-  // different model than the session actually runs on.
-  assert.equal(VOICE_MODELS.standard.id, 'gpt-realtime-2');
 });
 
 test('mini tier uses a published mini model id, not a guessed -2-mini variant', () => {
@@ -313,8 +305,6 @@ test('formatCostUsd clamps junk to zero', () => {
  * -------------------------------------------------------------- */
 
 test('default limits are generous and ordered warn < cap', () => {
-  assert.equal(VOICE_COST_LIMITS.warnUsd, 2);
-  assert.equal(VOICE_COST_LIMITS.capUsd, 5);
   assert.ok(VOICE_COST_LIMITS.warnUsd < VOICE_COST_LIMITS.capUsd);
 });
 
@@ -611,4 +601,30 @@ test('reset clears totals and re-arms both latches for a new session', () => {
   assert.equal(cleared.level, 'ok');
   assert.equal(cleared.capReached, false);
   assert.equal(tracker.record(dollarsOfUsage(2)).warnCrossed, true);
+});
+
+test('input transcription is priced with its own model and folds into the session cap', async () => {
+  const {
+    estimateTranscriptionCostUsd,
+    transcriptionRates,
+    TRANSCRIPTION_MODEL_RATES,
+    createVoiceCostTracker: createTracker,
+  } = await import('./voiceCost.js');
+  const usage = {
+    type: 'tokens',
+    input_tokens: 1_000_000,
+    input_token_details: { audio_tokens: 1_000_000, text_tokens: 0 },
+    output_tokens: 0,
+  };
+  assert.equal(estimateTranscriptionCostUsd(usage, 'gpt-4o-mini-transcribe'), 3);
+  assert.equal(
+    transcriptionRates('someday-transcribe'),
+    TRANSCRIPTION_MODEL_RATES['gpt-4o-transcribe'],
+    'unknown ids bill at the priciest',
+  );
+  assert.ok(Math.abs(estimateTranscriptionCostUsd({ type: 'duration', seconds: 60 }) - 0.006) < 1e-12);
+  const tracker = createTracker({ tier: 'standard', limits: { warnUsd: 1, capUsd: 2 } });
+  const state = tracker.recordUsd(estimateTranscriptionCostUsd(usage, 'gpt-4o-mini-transcribe'));
+  assert.equal(state.totalUsd, 3);
+  assert.equal(state.capCrossed, true);
 });

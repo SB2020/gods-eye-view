@@ -38,7 +38,9 @@ export const TR3B_CLASS = 'tr3b';
 
 /** @param {*} id Raw contact id. @returns {string} Normalized registry key. */
 function key(id) {
-  return String(id ?? '').trim().toLowerCase();
+  return String(id ?? '')
+    .trim()
+    .toLowerCase();
 }
 
 /**
@@ -77,11 +79,6 @@ export function toggleTr3b(id) {
 /** @returns {string[]} Every currently converted id (lower-case hex). */
 export function tr3bConvertedIds() {
   return [..._converted];
-}
-
-/** @returns {number} How many contacts are converted right now. */
-export function tr3bCount() {
-  return _converted.size;
 }
 
 /** Drop every conversion. Test/reset seam — production has no caller. */

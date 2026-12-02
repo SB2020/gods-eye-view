@@ -10,7 +10,7 @@
  * upstream failures so the run is deterministic and never depends on live
  * AISStream / CelesTrak availability:
  *
- *   (i)  AIS invalid key   — /api/ais-live is answered with
+ *   (i)  AIS invalid key   — /api/vessels is answered with
  *        {rows:[],status:'error',error:'invalid key'}. Assert the layer's
  *        getStats().error is set (feed down) — NOT a clean 'just now · 0'.
  *
@@ -34,10 +34,6 @@
 import puppeteer from 'puppeteer';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, '..');
 
 const argv = process.argv.slice(2);
 const getOpt = (name, dflt) => {
@@ -70,7 +66,7 @@ const CHROME_EXECUTABLE_CANDIDATES = [
   // tile-gated drain budget under SwiftShader on 2026-07-30 — six
   // false-negative qa-cctv-v2 runs against a healthy build). A deterministic
   // pinned browser beats the newest one for regression harnesses.
-  (() => { try { return puppeteer.executablePath(); } catch { return null; } })(),
+  await puppeteer.executablePath().catch(() => null),
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   '/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary',
   '/Applications/Chromium.app/Contents/MacOS/Chromium',
@@ -94,7 +90,19 @@ function record(name, ok, detail) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * Open Data Layers before reading its rows: they repaint while it is
+ * displayed, and it starts collapsed.
+ */
+const openDataLayers = (page) =>
+  page.evaluate(() => {
+    const panel = document.getElementById('data-panel');
+    if (panel?.classList.contains('collapsed'))
+      panel.querySelector('[data-collapse-target="data-panel"]')?.click();
+  });
+
 async function readLayerControl(page, layerId, expectedLabel) {
+  await openDataLayers(page);
   await page.waitForFunction(
     (id, label) => {
       const button = document.querySelector(`[data-layer-id="${id}"] .data-toggle-btn`);
@@ -193,10 +201,12 @@ async function main() {
     page.on('request', (req) => {
       const url = req.url();
       // (i) AIS invalid-key: the exact payload the spec calls for.
-      if (url.includes('/api/ais-live') && !url.includes('/track')) {
+      if (url.includes('/api/vessels') && !url.includes('/track')) {
         req.respond({
           status: 200,
           contentType: 'application/json',
+          // The bundled server names its vessel provider; attribution reads it.
+          headers: { 'X-Feed-Source': 'AISStream' },
           body: JSON.stringify({ rows: [], status: 'error', error: 'invalid key' }),
         });
         return;
@@ -360,7 +370,7 @@ async function main() {
     }
     const aisControl = await readLayerControl(page, 'ais-live-vessels', 'UNAVAILABLE');
     const aisChipHonest = aisControl.feedState === 'unavailable'
-      && aisControl.ariaLabel === 'Live AIS Vessels: UNAVAILABLE';
+      && aisControl.ariaLabel === 'Live Vessels: UNAVAILABLE';
     const aisMetaHonest = /^UNAVAILABLE · AISStream · /i.test(aisControl.meta)
       && aisStats.error
       && aisControl.meta.includes(aisStats.error);
@@ -503,9 +513,10 @@ async function main() {
           const octx = off.getContext('2d');
           // The detection pass (banner included) paints on the host-owned
           // blend-isolation surface beneath the shared canvas — composite
-          // both so the sample sees whichever surface carries the banner.
+          // both so the sample sees whichever surface carries the banner. An idle
+          // surface is released to 0x0, which drawImage refuses.
           const detSurface = document.getElementById('world-overlay-detection-surface');
-          if (detSurface) octx.drawImage(detSurface, 0, 0);
+          if (detSurface && detSurface.width > 0 && detSurface.height > 0) octx.drawImage(detSurface, 0, 0);
           octx.drawImage(canvas, 0, 0);
           const dpr = window.devicePixelRatio || 1;
           const bw = Math.min(w, Math.round(260 * dpr));

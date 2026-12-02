@@ -7,6 +7,10 @@
  */
 
 /** Shared visual tokens used by every world-overlay source. */
+// Map-card fonts: JetBrains Mono has no Arabic or Hebrew glyphs and the
+// generic monospace fallback is a fixed-pitch Arabic face that stretches every
+// word; Arabic falls through to Noto Sans Arabic, Hebrew to Noto Sans Hebrew
+// (both loaded with the page fonts).
 export const WORLD_OVERLAY_STYLE = Object.freeze({
   background: 'rgba(4, 12, 16, 0.82)',
   selectedBackground: 'rgba(5, 18, 24, 0.94)',
@@ -16,15 +20,80 @@ export const WORLD_OVERLAY_STYLE = Object.freeze({
   detail: 'rgba(147, 161, 173, 0.92)',
   leader: 'rgba(147, 213, 228, 0.58)',
   accent: '#6be8ff',
-  fontLabel: '500 10px "JetBrains Mono", monospace',
-  fontTrack: '600 10px "JetBrains Mono", monospace',
-  fontTitle: '600 12px "JetBrains Mono", monospace',
-  fontDetail: '500 10.5px "JetBrains Mono", monospace',
-  fontSelected: '600 13px "JetBrains Mono", monospace',
-  fontTrackedTitle: '600 13px "JetBrains Mono", monospace',
-  fontTrackedDetail: '500 11px "JetBrains Mono", monospace',
+  fontLabel:
+    '500 10px "JetBrains Mono", "Noto Sans Arabic", "Noto Sans Hebrew", monospace',
+  fontTrack:
+    '600 10px "JetBrains Mono", "Noto Sans Arabic", "Noto Sans Hebrew", monospace',
+  fontTitle:
+    '600 12px "JetBrains Mono", "Noto Sans Arabic", "Noto Sans Hebrew", monospace',
+  fontDetail:
+    '500 10.5px "JetBrains Mono", "Noto Sans Arabic", "Noto Sans Hebrew", monospace',
+  fontSelected:
+    '600 13px "JetBrains Mono", "Noto Sans Arabic", "Noto Sans Hebrew", monospace',
+  fontTrackedTitle:
+    '600 13px "JetBrains Mono", "Noto Sans Arabic", "Noto Sans Hebrew", monospace',
+  fontTrackedDetail:
+    '500 11px "JetBrains Mono", "Noto Sans Arabic", "Noto Sans Hebrew", monospace',
   radius: 4,
+  anchorDotRadius: 3.2,
+  anchorDotStrokeWidth: 1,
+  anchorDotStroke: 'rgba(4, 12, 16, 0.96)',
+  leaderWidth: 1.35,
 });
+
+/** Host options for a source that shows one selected, still card. */
+export const SELECTED_CARD_SOURCE_OPTIONS = Object.freeze({
+  cohortLimit: 1,
+  collisionCapacity: 1,
+  moving: false,
+});
+
+/**
+ * A clicked item's card, drawn above its marker and over every other card.
+ * Stateless: it comes and goes with the click, without the label arbiter's
+ * 2.5 s minimum life (MIN_LIFETIME_MS); hidden behind the planet.
+ */
+export function selectedCard({
+  id,
+  title,
+  details,
+  accent,
+  position,
+  interactive = false,
+}) {
+  return {
+    id,
+    selected: true,
+    interactive,
+    title,
+    details,
+    accent,
+    priority: Number.MAX_SAFE_INTEGER,
+    gapPx: 15,
+    verticalOnly: true,
+    placement: 'above',
+    stateless: true,
+    horizonCull: true,
+    position,
+  };
+}
+
+/**
+ * Where a card hangs off its marker: the gap and the leader's start follow the
+ * marker size.
+ */
+export function cardClearance(
+  markerPx,
+  { minGapPx = 12, verticalOnly = true } = {},
+) {
+  const gapPx = Math.max(minGapPx, markerPx + 8);
+  return {
+    gapPx,
+    leaderOffsetPx: Math.max(2, gapPx - 6),
+    verticalOnly,
+    viewportMargin: 4,
+  };
+}
 
 /** CCTV's field-tested thumbnail-card overrides on top of shared card chrome. */
 export const CCTV_THUMBNAIL_STYLE = Object.freeze({
@@ -57,30 +126,12 @@ export const DETECTION_STYLE = Object.freeze({
 export const CARD_PLATE_ALPHA = 0.82;
 
 /**
- * Ambient detection callouts carry a LIGHTER member of the card's backing
- * family: enough plate to hold small mono text against sunlit imagery, not so
- * much that a field of them reads as a wall of boxes. `calloutPlate` sits at
- * ~58% of `CARD_PLATE_ALPHA`; `calloutPlateSpace` is the requested
- * "slightly higher opacity so the text pops" for space-tier (satellite)
- * contacts, which sit over the high-albedo lit Earth disc more often than
- * aircraft do.
- *
- * These are DARK plates painted with NORMAL blending, which makes them
- * self-adapting: over night terrain or space a dark plate on a dark scene is
- * nearly invisible, while over bright ground it does the full darkening job.
- * That is the same mechanism the tracked card uses, and the reason it survives
- * every style — see `PLATE_ALPHA_BAND` in the tests.
- */
-export const DETECTION_PLATE_BAND = Object.freeze({ min: 0.5, max: 0.62 });
-
-/**
  * What survives of a callout plate when SKY, not ground, is behind the label.
  *
  * The plate exists to hold small mono text against sunlit imagery. Against the
  * horizon it has no job to do — there is nothing bright and busy to separate
  * the text from — and at full strength it reads as a row of dark boxes pasted
- * on an empty sky, which is the one place the pre-plate bare-text look was
- * already better (field finding, 2026-08-21).
+ * on an empty sky, where bare text reads better.
  *
  * So the plate is SCALED here rather than replaced: every theme keeps its own
  * hue and its own relative weight, and the sky case lands at a whisper that is
@@ -114,8 +165,26 @@ export const DETECTION_THEME_MAP = Object.freeze({
     filter: 'contrast(1.08) saturate(1.04)',
     scanline: 0.085,
     tiers: {
-      civil: '#ffd27a', military: '#ff8a3c', sea: '#ffc06a', space: '#ffe0a0', vehicle: '#d0a060',
-      veh_jam: '#ff3b30', veh_slow: '#ffb300', veh_free: '#00ff66', veh_nodata: '#c9c9c9',
+      civil: '#ffd27a',
+      military: '#ff8a3c',
+      sea: '#ffc06a',
+      space: '#ffe0a0',
+      vehicle: '#d0a060',
+      veh_jam: '#ff3b30',
+      veh_slow: '#ffb300',
+      veh_free: '#00ff66',
+      veh_nodata: '#c9c9c9',
+      transit_bus: '#5EF08A',
+      transit_trolleybus: '#B6F04A',
+      transit_tram: '#FFC24A',
+      transit_cable_tram: '#FF8F4A',
+      transit_subway: '#FF4538',
+      transit_monorail: '#FF6FB8',
+      transit_rail: '#D9A6FF',
+      transit_funicular: '#E8C98A',
+      transit_aerial_lift: '#7FA8FF',
+      transit_ferry: '#5FD6FF',
+      transit_unknown: '#D8DDE5',
     },
   },
   surveillance: {
@@ -131,8 +200,26 @@ export const DETECTION_THEME_MAP = Object.freeze({
     filter: 'contrast(1.12) saturate(1.12)',
     scanline: 0.09,
     tiers: {
-      civil: '#8fe89a', military: '#ff5a47', sea: '#a6f0c0', space: '#9fe8ff', vehicle: '#ffc24a',
-      veh_jam: '#ff4538', veh_slow: '#ffc24a', veh_free: '#45d8ff', veh_nodata: '#dcdcdc',
+      civil: '#8fe89a',
+      military: '#ff5a47',
+      sea: '#a6f0c0',
+      space: '#9fe8ff',
+      vehicle: '#ffc24a',
+      veh_jam: '#ff4538',
+      veh_slow: '#ffc24a',
+      veh_free: '#45d8ff',
+      veh_nodata: '#dcdcdc',
+      transit_bus: '#5EF08A',
+      transit_trolleybus: '#B6F04A',
+      transit_tram: '#FFC24A',
+      transit_cable_tram: '#FF8F4A',
+      transit_subway: '#FF4538',
+      transit_monorail: '#FF6FB8',
+      transit_rail: '#D9A6FF',
+      transit_funicular: '#E8C98A',
+      transit_aerial_lift: '#7FA8FF',
+      transit_ferry: '#5FD6FF',
+      transit_unknown: '#D8DDE5',
     },
   },
   thermal: {
@@ -148,8 +235,26 @@ export const DETECTION_THEME_MAP = Object.freeze({
     filter: 'contrast(1.1) saturate(1.08)',
     scanline: 0.04,
     tiers: {
-      civil: '#ffffff', military: '#ff7a5c', sea: '#ffd0b0', space: '#d0e0ff', vehicle: '#ffcf9f',
-      veh_jam: '#ff4538', veh_slow: '#ffc24a', veh_free: '#2ecc71', veh_nodata: '#d8d8d8',
+      civil: '#ffffff',
+      military: '#ff7a5c',
+      sea: '#ffd0b0',
+      space: '#d0e0ff',
+      vehicle: '#ffcf9f',
+      veh_jam: '#ff4538',
+      veh_slow: '#ffc24a',
+      veh_free: '#2ecc71',
+      veh_nodata: '#d8d8d8',
+      transit_bus: '#5EF08A',
+      transit_trolleybus: '#B6F04A',
+      transit_tram: '#FFC24A',
+      transit_cable_tram: '#FF8F4A',
+      transit_subway: '#FF4538',
+      transit_monorail: '#FF6FB8',
+      transit_rail: '#D9A6FF',
+      transit_funicular: '#E8C98A',
+      transit_aerial_lift: '#7FA8FF',
+      transit_ferry: '#5FD6FF',
+      transit_unknown: '#D8DDE5',
     },
   },
   _default: {
@@ -165,8 +270,26 @@ export const DETECTION_THEME_MAP = Object.freeze({
     filter: 'contrast(1.05) saturate(1.05)',
     scanline: 0.05,
     tiers: {
-      civil: '#22e0ff', military: '#ffb347', sea: '#3fe0c8', space: '#bda4ff', vehicle: '#8fa6b4',
-      veh_jam: '#e05252', veh_slow: '#f0b23e', veh_free: '#2ecc71', veh_nodata: '#c9c9c9',
+      civil: '#22e0ff',
+      military: '#ffb347',
+      sea: '#3fe0c8',
+      space: '#bda4ff',
+      vehicle: '#8fa6b4',
+      veh_jam: '#e05252',
+      veh_slow: '#f0b23e',
+      veh_free: '#2ecc71',
+      veh_nodata: '#c9c9c9',
+      transit_bus: '#5EF08A',
+      transit_trolleybus: '#B6F04A',
+      transit_tram: '#FFC24A',
+      transit_cable_tram: '#FF8F4A',
+      transit_subway: '#FF4538',
+      transit_monorail: '#FF6FB8',
+      transit_rail: '#D9A6FF',
+      transit_funicular: '#E8C98A',
+      transit_aerial_lift: '#7FA8FF',
+      transit_ferry: '#5FD6FF',
+      transit_unknown: '#D8DDE5',
     },
   },
 });

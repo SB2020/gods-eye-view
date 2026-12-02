@@ -14,6 +14,7 @@ import {
   setMeshFloorPreferred, meshFloorPreferred, _clearMeshFloorCellsForTest,
   neighborFloorM,
 } from './groundFloor.js';
+import { createGroundFloor } from '../services/groundFloor.js';
 import {
   corridorPathLatLon, projectGroundArcLatLon,
   CORRIDOR_SAMPLE_SPACING_M, CORRIDOR_MAX_LENGTH_M,
@@ -255,6 +256,32 @@ test('stickyFloorCell holds across a diagonal corner excursion', () => {
 test('stickyFloorCell does not stick to a far-away stale cell', () => {
   const prev = { lat: 30.1, lon: -97.66 };
   assert.deepEqual(stickyFloorCell(30.2004, -97.6604, prev), { lat: 30.2, lon: -97.66 });
+});
+
+// --- Antimeridian ------------------------------------------------------------
+// Raw longitude arithmetic walks a segment across 180° the long way round and
+// reads a contact on the seam as half a world from its previous cell.
+
+test('corridorFloorCells walks across the antimeridian, not the long way round', () => {
+  for (const [from, to, across, behind] of [
+    [179.999, -179.998, -179.999, 179.998],
+    [-179.999, 179.998, 179.999, -179.998],
+  ]) {
+    const cells = corridorFloorCells([{ lat: -16.69, lon: from }, { lat: -16.69, lon: to }]);
+    const lons = cells.map((c) => c.lon);
+    assert.equal(lons[0], from);
+    assert.equal(lons.at(-1), to);
+    assert.ok(lons.includes(across), `crosses through ${across}: ${lons}`);
+    assert.ok(!lons.includes(behind), `never walks back through ${behind}: ${lons}`);
+    assert.ok(lons.every((lon) => Math.abs(lon) <= 180), `normalised: ${lons}`);
+  }
+});
+
+test('stickyFloorCell holds across the antimeridian', () => {
+  for (const [prevLon, lon] of [[180, -179.9998], [-180, 179.9998]]) {
+    const prev = { lat: -16.69, lon: prevLon };
+    assert.deepEqual(stickyFloorCell(-16.69, lon, prev), prev);
+  }
 });
 
 // --- F2: corridor budget fairness ------------------------------------------
@@ -597,7 +624,7 @@ test('neighborFloorM takes the apron, not the roof, at a structure edge', () => 
   reportMeshFloorCell(30.201, -97.66, 120); // the apron
   reportMeshFloorCell(30.199, -97.66, 205); // the terminal roof next door
   // A parked contact is on the apron; it is never on the roof. Leaning high
-  // here is what put planes in midair at gates during the field test.
+  // here is what put planes in midair at gates during the owner playtest.
   assert.equal(neighborFloorM({ lat: 30.2, lon: -97.66 }), 120);
 });
 
@@ -625,4 +652,32 @@ test('neighborFloorM never counts the cell itself — it exists because that one
   setMeshFloorPreferred(true);
   reportMeshFloorCell(30.2, -97.66, 500);
   assert.equal(neighborFloorM({ lat: 30.2, lon: -97.66 }), null);
+});
+
+test('the bounded floor resolve hands back the lookup only when the deadline beat it', async () => {
+  const terrain = (lookup) => ({
+    cachedRealEllipsoidalGround: () => null,
+    resolveEllipsoidalGround: lookup,
+  });
+  const quick = createGroundFloor({ terrain: terrain(async () => {}) });
+  assert.deepEqual(await quick.resolveGroundFloorCellsBounded([{ lat: 1, lon: 1 }]), { late: null });
+
+  assert.equal(quick.FLOOR_RESOLVE_DEADLINE_MS, 1200);
+
+  let release;
+  const slow = createGroundFloor({
+    terrain: terrain(() => new Promise((resolve) => { release = resolve; })),
+    floorResolveDeadlineMs: 20,
+  });
+  assert.equal(slow.FLOOR_RESOLVE_DEADLINE_MS, 20);
+  const started = Date.now();
+  const { late } = await slow.resolveGroundFloorCellsBounded([{ lat: 1, lon: 1 }]);
+  assert.ok(Date.now() - started >= 15);
+  let landed = false;
+  late.then(() => { landed = true; });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(landed, false, 'still waiting on the lookup');
+  release();
+  await late;
+  assert.equal(landed, true);
 });
