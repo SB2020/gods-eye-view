@@ -6496,7 +6496,7 @@ function normalizeLocationId(value) {
   return null;
 }
 
-function getCurrentViewState(
+export function getCurrentViewState(
   viewer,
   styleManager,
   dataManager,

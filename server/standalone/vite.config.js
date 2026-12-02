@@ -9,6 +9,7 @@ import { conformanceReferencesPlugin } from './conformance-references.js';
 import { googleTokenUnavailablePlugin } from './google-token-unavailable.js';
 import { standaloneVoiceTools } from './voiceTools.js';
 import { unwatchedRuntimeDirsPlugin } from './unwatched-cache.js';
+import { jarvisMissionPlugin } from '../jarvis/plugin.js';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -49,6 +50,11 @@ export function standaloneConfig(
       localMcpPlugin(),
       googleTokenUnavailablePlugin(),
       conformanceReferencesPlugin(),
+      jarvisMissionPlugin({
+        rootDir: root,
+        dataDir: process.env.JARVIS_DATA_DIR,
+        allowLan: process.env.JARVIS_ALLOW_LAN === '1',
+      }),
       apiNotFoundPlugin(),
       unwatchedRuntimeDirsPlugin(),
     ],

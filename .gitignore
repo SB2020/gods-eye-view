@@ -12,6 +12,7 @@ qa-shots/
 output/
 .gev-logs/
 .gev-cache/
+.jarvis-data/
 # Local build output, e.g. rail path packs (scripts/build-rail-paths.mjs).
 .cache/
 # Browser QA gate evidence (screenshots, console and network dumps).

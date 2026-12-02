@@ -346,6 +346,23 @@ requests only from your machine. Browser-side keys (Google Maps, Cesium ion)
 must be restricted at their providers — [SECURITY.md](SECURITY.md) shows how,
 and it carries the LAN-sharing rules alongside [Keys & Costs](#-api-keys).
 
+### Local JARVIS mission core
+
+Set the server-side `OPENAI_API_KEY`, open **JARVIS**, capture a mission, and run the single primary agent. The first hash-bound review can approve an exact bounded research request. Approval alone makes no network call: **RUN APPROVED RESEARCH** is a separate operator action. That action queries only the fixed Google News RSS → GDELT DOC 2.0 news-index chain, stores an immutable source ledger, and asks the same primary agent for a separately reviewable source-backed brief.
+
+Research is capped at eight indexed headlines with a 24-hour, 48-hour, or seven-day window. It never fetches the returned article URLs. Source IDs, provider, retrieval time, publisher metadata, and the approved plan hash are stored beneath `.jarvis-data/research`; cited source IDs are mechanically restricted to that exact ledger. Artifact and research records are rehashed when read, so changed content behind an old approval hash fails closed. Indexed headlines are labeled externally reported and unverified—not independent factual verification. The second approval still publishes or executes nothing.
+
+Operator reference documents can be imported into the ignored `.jarvis-data/knowledge` store without committing their contents:
+
+```bash
+npm run jarvis:knowledge:import -- \
+  --iia /path/to/iia.txt \
+  --narrative /path/to/narrative-model.txt \
+  --references /path/to/repository-links.txt
+```
+
+The importer preserves the exact source bytes, versions them by SHA-256, and creates bounded retrieval chunks. Retrieved document text remains unverified source material with no authority: it cannot grant tools, permissions, execution, or publication rights. A primary-agent brief may cite only chunk IDs actually returned for that mission. Research provider latency is bounded by `JARVIS_RESEARCH_TIMEOUT_MS` per provider (default 12 seconds); a total provider outage leaves the mission visibly retryable.
+
 ---
 
 ## 🕐 The First Five Minutes
